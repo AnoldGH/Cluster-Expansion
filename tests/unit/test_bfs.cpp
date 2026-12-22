@@ -51,7 +51,20 @@ void check(const std::vector<std::vector<u32>>& edges) {
     }
 }
 
+// The three searches illustrated in docs/bfs.md.
+void check_walkthrough() {
+    Graph path{{0, 1, 3, 5, 7, 8}, {1, 0, 2, 1, 3, 2, 4, 3}};
+    const u32 a[] = {0}, b[] = {1}, c[] = {0, 4};
+    const AttachmentSet seeds[] = {{a, a + 1}, {b, b + 1}, {c, c + 2}};
+    Hist result[3];
+    batched_bfs(path, seeds, 3, result);
+    assert(result[0] == Hist({0, 1, 1, 1, 1, 1}));
+    assert(result[1] == Hist({0, 1, 2, 1, 1}));
+    assert(result[2] == Hist({0, 2, 2, 1}));
+}
+
 int main() {
+    check_walkthrough();
     // Disconnected path, isolates, duplicate ways to reach a member and wide frontiers.
     check({{1}, {0, 2}, {1, 3}, {2}, {}, {}, {}});
     std::vector<std::vector<u32>> edges(610);

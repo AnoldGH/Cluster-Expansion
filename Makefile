@@ -77,3 +77,10 @@ build/unit/%: tests/unit/%.cpp build/libaugment.a
 	$(CXX) $(CXXFLAGS) $(FLAGS) -UNDEBUG -Iinclude -Isrc -MMD -MP -o $@ $< build/libaugment.a
 
 -include $(UNIT_TESTS:%=%.d)
+
+.PHONY: benchmark-bfs
+benchmark-bfs: build/benchmark-bfs
+	./build/benchmark-bfs
+
+build/benchmark-bfs: benchmarks/bfs.cpp build/bfs/bfs.o
+	$(CXX) $(CXXFLAGS) $(FLAGS) -Isrc -o $@ $^

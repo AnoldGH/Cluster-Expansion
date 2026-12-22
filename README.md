@@ -79,5 +79,4 @@ int main() {
 Use `augment::Distances::load("stats/")` to reuse CLI results. For a partial
 cache pass the matching second argument, e.g. `augment::Candidates::Unclustered`.
 Each result owns its full `memberships` and its `additions` in original IDs.
-Use `OMP_NUM_THREADS` to set parallelism. See the [public header](include/cluster_augment/augment.hpp)
-and [developer guide](docs/architecture.md).
+Use `OMP_NUM_THREADS` to set parallelism. See the [public header](include/cluster_augment/augment.hpp), [developer guide](docs/architecture.md) and [BFS walkthrough](docs/bfs.md).

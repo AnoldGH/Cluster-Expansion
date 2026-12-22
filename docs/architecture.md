@@ -3,6 +3,19 @@
 Start with [augment.hpp](../include/cluster_augment/augment.hpp) for C++ or [main.cpp](../src/cli/main.cpp)
 for the CLI. Both call the same distance and selection functions.
 
+| Directory | Responsibility |
+|---|---|
+| [include/cluster_augment](../include/cluster_augment/) | Public C++ interface |
+| [src/cli](../src/cli/) | Command parsing, cache reuse, output and reporting |
+| [src/graph](../src/graph/) | ID mapping, membership and compressed sparse row graph |
+| [src/distance](../src/distance/) | Scheduling, candidate grouping, histograms and statistics |
+| [src/bfs](../src/bfs/) | [Batched BFS walkthrough](bfs.md), search state and traversal |
+| [src/assignment](../src/assignment/) | Assignment policies and merging memberships |
+| [src/io](../src/io/) | Text input and HDF5 snapshots |
+| [src/common](../src/common/) | Shared types, scope, sorting and column counting |
+
+## Data flow
+
 1. **Number the graph.** `graph.cpp` maps original signed IDs to dense indices.
    `NodeTable::raw_cluster` preserves singleton rows for output.
    `core_cluster` excludes them when determining eligibility.
