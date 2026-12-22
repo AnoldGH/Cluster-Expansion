@@ -1,192 +1,242 @@
+// How the batched search works
+//
+// An ordinary BFS from one candidate keeps one bit per member: "has it been reached?".
+// Here every member has one bit PER CANDIDATE, so a single pass over the cluster's edges
+// advances all candidates of the batch. Bit k always belongs to sets[k].
+//
+// The search runs in rounds. Round 1 is given: the attachment sets are at distance 1.
+// Each later round finds the members that are one step further away, and counts them.
 #include "bfs.hpp"
 
 #include <cstring>
 
 namespace {
 
-// Tuning: pull when the frontier has more than 1/PULL_FRACTION of the edges.
+// A round uses pull_step if the frontier's members have more than 1/PULL_FRACTION of the
+// cluster's edges, and push_step otherwise. This affects speed only, not results.
 constexpr u64 PULL_FRACTION = 4;
 
-// W * 64 bits; bit k belongs to the k-th attachment set of the batch.
+// One bit for each candidate of the batch, stored in W 64-bit words.
+// Bit k is bit (k % 64) of w[k / 64].
 template <int W>
 struct Bits {
     u64 w[W];
+
+    // True if at least one bit is set.
     bool any() const {
-        u64 x = 0;
-        for (int i = 0; i < W; i++) x |= w[i];
-        return x != 0;
+        u64 combined = 0;
+        for (int i = 0; i < W; i++) combined |= w[i];
+        return combined != 0;
     }
 };
 
-// Counts, for each bit position, how many added vectors have it set, without looping over
-// individual bits on every addition.
+// Counts, for each candidate k, how many of the added Bits have bit k set. The search uses
+// it to count how many members each candidate reached in a round.
 //
-// Each position has an 8-bit counter stored "sideways": plane[p] holds bit p of all
-// counters, so one add() is a binary addition with carries, done for all positions at once.
-// Example with 3 positions, adding 101, 100 and 110:
+// Checking all 512 bits of every added value would be slow. Instead, each candidate has an
+// 8-bit counter stored "sideways": plane[p] holds bit p of all the counters. Adding a value
+// is then one binary addition with carries, done for all candidates at once.
+//
+// Example with 3 candidates, adding 101, then 100, then 110:
 //
 //                   after 101   after 100   after 110
 //     plane[0]         101         001         111       ones
 //     plane[1]         000         100         100       twos
 //
-// Reading columns: position counts are 1+2 = 3, 1 and 1. The counters hold at most 255, so
-// they are moved into `total` after that many additions.
+// Reading down the columns gives the counts: 1+2 = 3 for the first candidate, 1 and 1 for
+// the others. An 8-bit counter holds at most 255, so the counters are emptied into `total`
+// after 255 additions.
+//
+// Usage: call add() any number of times, then flush(), then read total[k].
 template <int W>
 struct ColumnCounter {
     static constexpr int PLANES = 8;
     static constexpr int CAPACITY = (1 << PLANES) - 1;
     Bits<W> plane[PLANES];
-    int pending = 0;
+    int pending = 0;  // additions since the last flush
     std::vector<u32> total = std::vector<u32>(W * 64, 0);
 
     ColumnCounter() { memset(plane, 0, sizeof plane); }
-    void add(Bits<W> carry) {
-        for (int p = 0; p < PLANES && carry.any(); p++)
+
+    // Adds 1 to the counter of every candidate whose bit is set in `value`.
+    void add(Bits<W> value) {
+        // `value` becomes the carry into the next plane; stop when nothing is carried.
+        for (int p = 0; p < PLANES && value.any(); p++)
             for (int i = 0; i < W; i++) {
-                u64 t = plane[p].w[i] & carry.w[i];
-                plane[p].w[i] ^= carry.w[i];
-                carry.w[i] = t;
+                u64 carry = plane[p].w[i] & value.w[i];
+                plane[p].w[i] ^= value.w[i];
+                value.w[i] = carry;
             }
         if (++pending == CAPACITY) flush();
     }
-    // Must be called before reading `total`.
+
+    // Moves the 8-bit counters into `total` and resets them.
     void flush() {
         if (!pending) return;
         for (int p = 0; p < PLANES; p++)
             for (int i = 0; i < W; i++)
-                for (u64 x = plane[p].w[i]; x; x &= x - 1)
-                    total[i * 64 + __builtin_ctzll(x)] += 1u << p;
+                // Visit each set bit; `rest &= rest - 1` clears the lowest one.
+                for (u64 rest = plane[p].w[i]; rest; rest &= rest - 1)
+                    total[i * 64 + __builtin_ctzll(rest)] += 1u << p;
         memset(plane, 0, sizeof plane);
         pending = 0;
     }
 };
 
+// The progress of one batch. The first three vectors have one entry per member v.
+//
 // At the start of every round:
-//   cur[v]   sets that reached v in the previous round, and nothing else
-//   seen[v]  sets that have reached v so far, including cur[v]
-//   next[v]  zero for all v
-// A step fills `next` with the bits that are newly reached (so disjoint from `seen`) and
-// lists the affected members in `touched`.
+//   seen[v]     candidates that have reached v so far
+//   current[v]  candidates that reached v in the previous round (also included in seen)
+//   next[v]     zero
+// pull_step or push_step then fills next[v] with the candidates that reach v for the first
+// time in this round.
 template <int W>
 struct BfsState {
-    std::vector<Bits<W>> seen, cur, next;
-    std::vector<u32> frontier;  // members with a bit in cur
-    std::vector<u32> touched;   // members with a bit in next
-    Bits<W> full{};             // one bit per attachment set in the batch
+    std::vector<Bits<W>> seen, current, next;
+    std::vector<u32> frontier;  // the members v where current[v] is not zero
+    std::vector<u32> touched;   // the members v where next[v] is not zero
+    Bits<W> all{};              // the bits of all candidates in the batch
 
-    explicit BfsState(u32 n) : seen(n, Bits<W>{}), cur(n, Bits<W>{}), next(n, Bits<W>{}) {}
+    explicit BfsState(u32 n) : seen(n, Bits<W>{}), current(n, Bits<W>{}), next(n, Bits<W>{}) {}
 };
 
-// Pull: each unfinished member gathers from its neighbours, stopping as soon as it has
-// everything it lacks. Cheaper than pushing when the frontier is large.
+// Advances the search by one round, looking from the unreached members backwards.
+//
+// Every member that some candidate has not reached yet asks its neighbours which
+// candidates reached them in the previous round. It stops asking once nothing is missing,
+// which makes this the faster choice when much of the cluster was just reached.
+//
+// Reads state.seen and state.current; fills state.next and state.touched.
 template <int W>
-void pull_step(const Subgraph& g, BfsState<W>& s) {
-    const u32 n = g.n();
-    for (u32 u = 0; u < n; u++) {
-        Bits<W> missing;
-        for (int i = 0; i < W; i++) missing.w[i] = s.full.w[i] & ~s.seen[u].w[i];
+void pull_step(const Subgraph& cluster, BfsState<W>& state) {
+    const u32 n = cluster.n();
+    for (u32 v = 0; v < n; v++) {
+        Bits<W> missing;  // candidates that have not reached v
+        for (int i = 0; i < W; i++) missing.w[i] = state.all.w[i] & ~state.seen[v].w[i];
         if (!missing.any()) continue;
-        Bits<W> got{};
-        for (u64 e = g.off[u]; e < g.off[u + 1]; e++) {
-            const Bits<W>& f = s.cur[g.adj[e]];
-            u64 lack = 0;
+
+        Bits<W> reached_now{};  // candidates that reached a neighbour of v last round
+        for (u64 e = cluster.off[v]; e < cluster.off[v + 1]; e++) {
+            const Bits<W>& from_neighbour = state.current[cluster.adj[e]];
+            u64 still_missing = 0;
             for (int i = 0; i < W; i++) {
-                got.w[i] |= f.w[i];
-                lack |= missing.w[i] & ~got.w[i];
+                reached_now.w[i] |= from_neighbour.w[i];
+                still_missing |= missing.w[i] & ~reached_now.w[i];
             }
-            if (!lack) break;
+            if (!still_missing) break;
         }
-        for (int i = 0; i < W; i++) got.w[i] &= missing.w[i];
-        if (!got.any()) continue;
-        s.next[u] = got;
-        s.touched.push_back(u);
+
+        // Drop the candidates that had already reached v in an earlier round.
+        for (int i = 0; i < W; i++) reached_now.w[i] &= missing.w[i];
+        if (!reached_now.any()) continue;
+        state.next[v] = reached_now;
+        state.touched.push_back(v);
     }
 }
 
-// Push: frontier members scatter to their neighbours. Cheaper when the frontier is small.
-// Finds the same bits as pull_step.
+// Advances the search by one round, looking from the frontier forwards.
+//
+// Every member reached in the previous round passes its candidates on to its neighbours.
+// Only the frontier's edges are visited, so this is the faster choice for small frontiers.
+//
+// Produces the same state.next as pull_step, and the same state.touched in another order.
 template <int W>
-void push_step(const Subgraph& g, BfsState<W>& s) {
-    for (u32 v : s.frontier) {
-        const Bits<W> from = s.cur[v];
-        for (u64 e = g.off[v]; e < g.off[v + 1]; e++) {
-            const u32 u = g.adj[e];
-            u64 fresh = 0, had = 0;
+void push_step(const Subgraph& cluster, BfsState<W>& state) {
+    for (u32 u : state.frontier) {
+        const Bits<W> from = state.current[u];
+        for (u64 e = cluster.off[u]; e < cluster.off[u + 1]; e++) {
+            const u32 v = cluster.adj[e];
+            u64 any_new = 0;         // nonzero if u brings v a candidate it has not seen
+            u64 already_listed = 0;  // nonzero if v is already in state.touched
             for (int i = 0; i < W; i++) {
-                had |= s.next[u].w[i];
-                u64 x = from.w[i] & ~s.seen[u].w[i];
-                s.next[u].w[i] |= x;
-                fresh |= x;
+                already_listed |= state.next[v].w[i];
+                u64 new_bits = from.w[i] & ~state.seen[v].w[i];
+                state.next[v].w[i] |= new_bits;
+                any_new |= new_bits;
             }
-            if (fresh && !had) s.touched.push_back(u);
+            if (any_new && !already_listed) state.touched.push_back(v);
         }
     }
 }
 
+// Does the work of batched_bfs (see bfs.hpp for the inputs and the output) for up to
+// 64 * W attachment sets.
 template <int W>
-void bfs_batch(const Subgraph& g, const AttachmentSet* sources, u32 count, Hist* out) {
-    const u32 n = g.n();
-    BfsState<W> s(n);
-    u64 remaining = u64(n) * count;  // (member, set) pairs without a distance
+void bfs_batch(const Subgraph& cluster, const AttachmentSet* sets, u32 num_sets, Hist* hists) {
+    const u32 n = cluster.n();
+    BfsState<W> state(n);
+    // Number of (member, candidate) pairs whose distance is still unknown.
+    u64 remaining = u64(n) * num_sets;
 
-    // Distance 1: the attachment sets themselves.
-    for (u32 k = 0; k < count; k++) {
+    // Step 1: the members of each attachment set are at distance 1.
+    for (u32 k = 0; k < num_sets; k++) {
         const u64 bit = u64(1) << (k % 64);
-        s.full.w[k / 64] |= bit;
-        for (const u32* v = sources[k].begin; v != sources[k].end; v++) {
-            if (!s.cur[*v].any()) s.frontier.push_back(*v);
-            s.cur[*v].w[k / 64] |= bit;
+        state.all.w[k / 64] |= bit;
+        for (const u32* v = sets[k].begin; v != sets[k].end; v++) {
+            if (!state.current[*v].any()) state.frontier.push_back(*v);
+            state.current[*v].w[k / 64] |= bit;
         }
-        out[k] = {0, sources[k].size()};
-        remaining -= sources[k].size();
+        hists[k] = {0, sets[k].size()};
+        remaining -= sets[k].size();
     }
-    for (u32 v : s.frontier) s.seen[v] = s.cur[v];
+    for (u32 v : state.frontier) state.seen[v] = state.current[v];
 
-    // Each round finds the members one step further away.
-    while (remaining && !s.frontier.empty()) {
+    // Step 2: each round finds the members one step further away, until every distance is
+    // known or nothing new can be reached.
+    while (remaining && !state.frontier.empty()) {
+        // 2a. Find who reaches which member for the first time.
         u64 frontier_edges = 0;
-        for (u32 v : s.frontier) frontier_edges += g.off[v + 1] - g.off[v];
-        s.touched.clear();
-        if (frontier_edges > g.adj.size() / PULL_FRACTION)
-            pull_step(g, s);
+        for (u32 v : state.frontier) frontier_edges += cluster.off[v + 1] - cluster.off[v];
+        state.touched.clear();
+        if (frontier_edges > cluster.adj.size() / PULL_FRACTION)
+            pull_step(cluster, state);
         else
-            push_step(g, s);
+            push_step(cluster, state);
 
-        // Clearing cur here makes it the all-zero `next` of the following round.
-        for (u32 v : s.frontier) s.cur[v] = Bits<W>{};
+        // 2b. Clear `current`, which becomes the all-zero `next` of the following round.
+        for (u32 v : state.frontier) state.current[v] = Bits<W>{};
+
+        // 2c. Mark the new members as seen, and count them for each candidate.
         ColumnCounter<W> counter;
-        for (u32 u : s.touched) {
-            for (int i = 0; i < W; i++) s.seen[u].w[i] |= s.next[u].w[i];
-            counter.add(s.next[u]);
+        for (u32 v : state.touched) {
+            for (int i = 0; i < W; i++) state.seen[v].w[i] |= state.next[v].w[i];
+            counter.add(state.next[v]);
         }
         counter.flush();
-        for (u32 k = 0; k < count; k++)
+
+        // 2d. Append the counts to the histograms. A candidate that reached nothing is
+        // finished, since distances have no gaps, so nothing is appended for it again.
+        for (u32 k = 0; k < num_sets; k++)
             if (counter.total[k]) {
-                out[k].push_back(counter.total[k]);
+                hists[k].push_back(counter.total[k]);
                 remaining -= counter.total[k];
             }
-        s.cur.swap(s.next);
-        s.frontier.swap(s.touched);
+
+        // 2e. The newly reached members are the frontier of the next round.
+        state.current.swap(state.next);
+        state.frontier.swap(state.touched);
     }
 
-    for (u32 k = 0; k < count; k++) {
+    // Step 3: members that were never reached go into hists[k][0].
+    for (u32 k = 0; k < num_sets; k++) {
         u64 reached = 0;
-        for (size_t d = 1; d < out[k].size(); d++) reached += out[k][d];
-        out[k][0] = u32(n - reached);
+        for (size_t d = 1; d < hists[k].size(); d++) reached += hists[k][d];
+        hists[k][0] = u32(n - reached);
     }
 }
 
 }  // namespace
 
-// Smaller batches use narrower vectors.
-void batched_bfs(const Subgraph& g, const AttachmentSet* s, u32 count, Hist* out) {
-    if (count <= 64)
-        bfs_batch<1>(g, s, count, out);
-    else if (count <= 256)
-        bfs_batch<4>(g, s, count, out);
+// Picks the number of 64-bit words per member: small batches do not need all 512 bits.
+void batched_bfs(const Subgraph& cluster, const AttachmentSet* sets, u32 num_sets, Hist* hists) {
+    if (num_sets <= 64)
+        bfs_batch<1>(cluster, sets, num_sets, hists);
+    else if (num_sets <= 256)
+        bfs_batch<4>(cluster, sets, num_sets, hists);
     else
-        bfs_batch<8>(g, s, count, out);
+        bfs_batch<8>(cluster, sets, num_sets, hists);
 }
 
-// Three vectors (seen, cur, next) of BATCH_SIZE bits per member.
+// BfsState has three vectors (seen, current, next) with BATCH_SIZE bits per member.
 double bfs_state_bytes(u64 n) { return 3.0 * (BATCH_SIZE / 8) * double(n); }

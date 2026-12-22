@@ -1,4 +1,7 @@
-// Builds the internal network and clustering from the parsed input rows.
+// Builds the internal network and clustering. `build`, at the end of the file, runs:
+//   collect_ids       find all nodes and number them
+//   build_clustering  number the clusters and record who is in which
+//   build_adjacency   turn the edge rows into neighbour lists
 #include "graph.hpp"
 
 #include <omp.h>
@@ -10,23 +13,34 @@
 
 namespace {
 
-// Maps original node ids to ranks: a direct table when ids are dense, else binary search.
+// Converts original node ids to internal numbers. Usage: u32 v = map(original_id);
+// The id must exist.
+//
+// Looks the id up in a table if there is one, and otherwise searches the sorted list of ids.
 struct IdMap {
-    i64 lo = 0;
-    std::vector<u32> table;
-    const std::vector<i64>* ids = nullptr;
-    u32 operator()(i64 x) const {
-        if (!table.empty()) return table[x - lo];
-        return u32(std::lower_bound(ids->begin(), ids->end(), x) - ids->begin());
+    i64 lowest = 0;
+    std::vector<u32> table;  // table[id - lowest] is the internal number; may be empty
+    const std::vector<i64>* ids = nullptr;  // all original ids, increasing
+    u32 operator()(i64 id) const {
+        if (!table.empty()) return table[id - lowest];
+        return u32(std::lower_bound(ids->begin(), ids->end(), id) - ids->begin());
     }
 };
 
-// Fills `ids` with the distinct node ids in increasing order. The map refers to `ids`.
+// Finds all nodes that occur in the input, and numbers them.
+//
+// Inputs: the rows of both files.
+// Outputs:
+//   ids           the distinct node ids in increasing order; ids[v] belongs to node v
+//   return value  the conversion in the other direction. It refers to `ids`, which must
+//                 therefore stay where it is.
 IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& membership,
                   std::vector<i64>& ids) {
     IdMap map;
     map.ids = &ids;
     if (edges.empty() && membership.empty()) return map;
+
+    // Step 1: find the lowest and highest id.
     i64 lo = INT64_MAX, hi = INT64_MIN;
 #pragma omp parallel for reduction(min : lo) reduction(max : hi)
     for (size_t i = 0; i < edges.size(); i++) {
@@ -38,20 +52,23 @@ IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& m
         hi = std::max(hi, m.a);
     }
     const u64 span = u64(hi) - u64(lo) + 1;
-    // A table over the whole id range is faster, if the range is not mostly gaps.
+
+    // Step 2: a table over the whole range of ids is the fastest, but wastes memory if the
+    // range is mostly gaps. In that case, sort the ids instead.
     if (span <= 8 * (edges.size() + membership.size()) + 1000000) {
-        map.lo = lo;
-        std::vector<u32>& t = map.table;
-        t.assign(span, 0);
+        map.lowest = lo;
+        std::vector<u32>& table = map.table;
+        // First mark the ids that occur with 1, then replace each mark by the next number.
+        table.assign(span, 0);
 #pragma omp parallel for
         for (size_t i = 0; i < edges.size(); i++) {
-            __atomic_store_n(&t[edges[i].a - lo], 1u, __ATOMIC_RELAXED);
-            __atomic_store_n(&t[edges[i].b - lo], 1u, __ATOMIC_RELAXED);
+            __atomic_store_n(&table[edges[i].a - lo], 1u, __ATOMIC_RELAXED);
+            __atomic_store_n(&table[edges[i].b - lo], 1u, __ATOMIC_RELAXED);
         }
-        for (auto& m : membership) t[m.a - lo] = 1;
+        for (auto& m : membership) table[m.a - lo] = 1;
         for (u64 i = 0; i < span; i++)
-            if (t[i]) {
-                t[i] = u32(ids.size());
+            if (table[i]) {
+                table[i] = u32(ids.size());
                 ids.push_back(lo + i64(i));
             }
     } else {
@@ -69,7 +86,12 @@ IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& m
     return map;
 }
 
-// Fills the cluster part of `nodes`; node_id must already be set.
+// Numbers the clusters and records the cluster of every node.
+//
+// Inputs:
+//   membership  (node, cluster) rows with original ids
+//   map         converts node ids
+// Output: the cluster fields of `nodes`. Its node_id field must already be filled in.
 void build_clustering(const std::vector<IdPair>& membership, const IdMap& map, NodeTable& nodes) {
     for (auto& m : membership) nodes.cluster_id.push_back(m.b);
     std::sort(nodes.cluster_id.begin(), nodes.cluster_id.end());
@@ -90,9 +112,17 @@ void build_clustering(const std::vector<IdPair>& membership, const IdMap& map, N
     }
 }
 
-// Consumes the edges, replacing original ids with internal ones on the way.
+// Turns the edge rows into neighbour lists, without self-loops and duplicate edges.
+//
+// Inputs:
+//   edges  (source, target) rows with original ids. Overwritten, then released.
+//   map    converts node ids
+//   n      number of nodes
+// Output: graph
 void build_adjacency(std::vector<IdPair>&& edges, const IdMap& map, size_t n, Graph& graph) {
-    // Compressed adjacency with both directions of every edge, then sort and deduplicate.
+    // Step 1: count the neighbours of each node v in off[v + 1], then add up the counts so
+    // that off[v] is where the list of v starts. Several threads may count for the same node,
+    // so the additions are atomic. Also converts the ids of all edges.
     std::vector<u64> off(n + 1, 0);
 #pragma omp parallel for
     for (size_t i = 0; i < edges.size(); i++) {
@@ -103,19 +133,23 @@ void build_adjacency(std::vector<IdPair>&& edges, const IdMap& map, size_t n, Gr
         __atomic_fetch_add(&off[b + 1], u64(1), __ATOMIC_RELAXED);
     }
     for (size_t v = 0; v < n; v++) off[v + 1] += off[v];
+
+    // Step 2: write each edge into the lists of both its ends.
     std::vector<u32> adj(off[n]);
     {
-        std::vector<u64> pos(off.begin(), off.end() - 1);
+        std::vector<u64> next_free(off.begin(), off.end() - 1);
 #pragma omp parallel for
         for (size_t i = 0; i < edges.size(); i++) {
             u32 a = u32(edges[i].a), b = u32(edges[i].b);
             if (a == b) continue;
-            adj[__atomic_fetch_add(&pos[a], u64(1), __ATOMIC_RELAXED)] = b;
-            adj[__atomic_fetch_add(&pos[b], u64(1), __ATOMIC_RELAXED)] = a;
+            adj[__atomic_fetch_add(&next_free[a], u64(1), __ATOMIC_RELAXED)] = b;
+            adj[__atomic_fetch_add(&next_free[b], u64(1), __ATOMIC_RELAXED)] = a;
         }
     }
-    std::vector<IdPair>().swap(edges);
+    std::vector<IdPair>().swap(edges);  // releases the memory
 
+    // Step 3: sort each list and move duplicates out of the way. graph.off first holds the
+    // number of neighbours that remain, then the new starting positions.
     graph.off.assign(n + 1, 0);
 #pragma omp parallel for schedule(dynamic, 1024)
     for (size_t v = 0; v < n; v++) {
@@ -128,7 +162,9 @@ void build_adjacency(std::vector<IdPair>&& edges, const IdMap& map, size_t n, Gr
         graph.adj.swap(adj);
         return;
     }
-    // Compact in place: destinations never pass their sources.
+
+    // Step 4: close the gaps left by the duplicates. Lists only ever move towards the start,
+    // so going through them in order never overwrites one that is still needed.
     for (size_t v = 0; v < n; v++)
         std::copy(adj.begin() + off[v], adj.begin() + off[v] + (graph.off[v + 1] - graph.off[v]),
                   adj.begin() + graph.off[v]);

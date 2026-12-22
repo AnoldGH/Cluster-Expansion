@@ -1,4 +1,11 @@
-"""Compares cluster_augment with a direct implementation of the definitions."""
+"""Tests of cluster_augment.
+
+The main test computes all distances and assignments a second time, in the most direct way
+possible, and requires the program to give the same answers. brute_distances is therefore the
+reference that everything else relies on.
+
+Run `make test`. To test another binary, set the environment variable CLUSTER_AUGMENT.
+"""
 import csv
 import os
 import random
@@ -15,6 +22,7 @@ INF = float("inf")
 
 
 def run(*args, ok=True):
+    """Runs the program. Fails the test on an error, unless ok=False."""
     p = subprocess.run([str(BIN), *map(str, args)], capture_output=True, text=True)
     if ok and p.returncode:
         raise AssertionError(p.stderr)
@@ -22,12 +30,21 @@ def run(*args, ok=True):
 
 
 def rows(path):
+    """The rows of a CSV file as tuples of strings, without the header."""
     with open(path) as f:
         return [tuple(r) for r in list(csv.reader(f))[1:]]
 
 
 def brute_distances(edges, clustering):
-    """{(x, C): sorted distances from x to all members, BFS inside C + {x}}"""
+    """Computes all distances directly from the definition.
+
+    edges is a list of (node, node), clustering a dict {node: cluster}.
+
+    Returns {(x, C): distances}, with an entry for each node x outside a cluster C that has a
+    neighbour in C. The distances are those from x to every member of C, sorted, with INF for
+    unreachable ones. They come from one ordinary BFS per pair that may only visit C and x.
+    Clusters with a single member are left out.
+    """
     adj = defaultdict(set)
     for a, b in edges:
         if a != b:
@@ -53,6 +70,12 @@ def brute_distances(edges, clustering):
 
 
 def random_case(rng, n, k, p_in, p_out, coverage):
+    """Makes a random network of n nodes and a clustering with up to k clusters.
+
+    Edges exist with probability p_in inside a cluster and p_out elsewhere. Each node is
+    clustered with probability `coverage`. Ids are irregular (gaps, some negative), and there
+    are a few duplicate edges and a self-loop. Returns (edges, {node: cluster}).
+    """
     ids = rng.sample(range(-50, 10**rng.choice([4, 12])), n)
     label = {v: rng.randrange(k) * 7 - 3 for v in ids if rng.random() < coverage}
     edges = []
@@ -67,6 +90,8 @@ def random_case(rng, n, k, p_in, p_out, coverage):
 
 
 class Case:
+    """One network and clustering written to files in tmp, and the program run on them."""
+
     def __init__(self, tmp, edges, clustering):
         self.dir = Path(tmp)
         self.net, self.clu = self.dir / "net.csv", self.dir / "clu.csv"
@@ -75,10 +100,12 @@ class Case:
             "node_id,cluster_id\n" + "".join(f"{v},{c}\n" for v, c in clustering.items()))
 
     def dist(self, name="stats", *extra, ok=True):
+        """Runs stage 1 with the statistics directory `name`."""
         return run("dist", "--edgelist", self.net, "--clustering", self.clu,
                    "--stats-dir", self.dir / name, *extra, ok=ok)
 
     def dump(self, name="stats"):
+        """The saved distances, in the same form as brute_distances returns them."""
         run("dump", "--stats-dir", self.dir / name, "--output", self.dir / "dump.csv")
         got = {}
         for x, c, unreachable, hist in rows(self.dir / "dump.csv"):
@@ -88,6 +115,7 @@ class Case:
         return got
 
     def assign(self, mode, B, *extra):
+        """Runs stage 2 and returns the new clustering as a set of (node, cluster)."""
         out = self.dir / "out.csv"
         run("assign", "--stats-dir", self.dir / "stats", "--mode", mode, "--B", B,
             "--output", out, *extra)
@@ -96,12 +124,18 @@ class Case:
         return set(r)
 
 
+# The same statistics, computed from a sorted list of distances.
 STATS = {"median": statistics.median, "mean": statistics.mean, "max": max,
          "q0.25": lambda d: d[-(-len(d) // 4) - 1]}
 
 
 class Tests(unittest.TestCase):
     def check_against_definition(self, shard):
+        """Every distance and every assignment must match the definitions.
+
+        There are 60 random cases; each of the four shards tests every fourth one, so that they
+        can run at the same time.
+        """
         shapes = [(40, 4, .3, .05, .7), (80, 3, .08, .03, .6), (60, 25, .5, .05, .6),
                   (150, 3, .04, .02, .5), (30, 1, .1, .1, .5)]
         for i in range(shard, 60, 4):

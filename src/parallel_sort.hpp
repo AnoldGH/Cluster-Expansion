@@ -4,7 +4,8 @@
 #include <functional>
 #include <parallel/algorithm>
 
-// Not stable. Uses std::sort when threads <= 1.
+// Sorts [first, last) so that comp(a, b) means "a comes before b".
+// Uses std::sort if threads is 1 or less. The order of equal elements is unspecified.
 template <typename It, typename Comp>
 void par_sort(It first, It last, Comp comp, int threads) {
     if (threads > 1)
@@ -14,6 +15,7 @@ void par_sort(It first, It last, Comp comp, int threads) {
         std::sort(first, last, comp);
 }
 
+// The same, in increasing order.
 template <typename It>
 void par_sort(It first, It last, int threads) {
     par_sort(first, last, std::less<>(), threads);

@@ -32,10 +32,13 @@ cluster_augment dump --stats-dir DIR --output FILE
 
 namespace {
 
+// The options given on the command line, as name-value pairs. The functions below look up
+// one option by name and throw an error that names it if its value is not acceptable.
 class Args {
-    std::map<std::string, std::string> v;
+    std::map<std::string, std::string> values;  // without the leading "--"
 
 public:
+    // Reads argv[2] onwards; `allowed` lists the options of this subcommand.
     Args(int argc, char** argv, const std::set<std::string>& allowed) {
         for (int i = 2; i < argc; i++) {
             std::string a = argv[i];
@@ -43,42 +46,53 @@ public:
                 throw Error("unknown argument " + a);
             a = a.substr(2);
             if (a == "force")
-                v[a] = "1";
+                values[a] = "1";
             else if (++i < argc)
-                v[a] = argv[i];
+                values[a] = argv[i];
             else
                 throw Error("--" + a + " needs a value");
         }
     }
-    bool has(const std::string& k) const { return v.count(k); }
-    std::string get(const std::string& k) const {
-        auto it = v.find(k);
-        if (it == v.end() || it->second.empty()) throw Error("--" + k + " is required");
+
+    bool has(const std::string& name) const { return values.count(name); }
+
+    // The value of a required option.
+    std::string get(const std::string& name) const {
+        auto it = values.find(name);
+        if (it == values.end() || it->second.empty()) throw Error("--" + name + " is required");
         return it->second;
     }
-    std::string get(const std::string& k, const std::string& def) const {
-        return has(k) ? get(k) : def;
+
+    // The value of an optional option, or `fallback` if it was not given.
+    std::string get(const std::string& name, const std::string& fallback) const {
+        return has(name) ? get(name) : fallback;
     }
-    double number(const std::string& k) const {
+
+    double number(const std::string& name) const {
         size_t used = 0;
         double x = NAN;
         try {
-            x = std::stod(get(k), &used);
+            x = std::stod(get(name), &used);
         } catch (const std::logic_error&) {
         }
-        if (std::isnan(x) || used != get(k).size()) throw Error("--" + k + " must be a number");
+        if (std::isnan(x) || used != get(name).size())
+            throw Error("--" + name + " must be a number");
         return x;
     }
-    u64 integer(const std::string& k) const {
-        const std::string s = get(k);
+
+    // A whole number, zero or more.
+    u64 integer(const std::string& name) const {
+        const std::string s = get(name);
         if (s.size() > 18 || s.find_first_not_of("0123456789") != std::string::npos)
-            throw Error("--" + k + " must be a non-negative integer");
+            throw Error("--" + name + " must be a non-negative integer");
         return std::stoull(s);
     }
-    ScopeSet scopes(const std::string& k) const {
-        const std::string s = get(k, "all");
+
+    // One of: unclustered, clustered, all (the default).
+    ScopeSet scopes(const std::string& name) const {
+        const std::string s = get(name, "all");
         if (s != "all" && s != "unclustered" && s != "clustered")
-            throw Error("--" + k + " must be unclustered, clustered or all");
+            throw Error("--" + name + " must be unclustered, clustered or all");
         return {s != "clustered", s != "unclustered"};
     }
 };
