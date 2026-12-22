@@ -6,88 +6,144 @@
 
 #include "parallel_sort.hpp"
 
-ClusterResult compute_cluster_distances(const ClusterIndex& index, u32 c, int threads) {
-    const u32* members = index.members.data() + index.member_off[c];
-    const u32 n = u32(index.member_off[c + 1] - index.member_off[c]);
+ClusterIndex make_cluster_index(const Graph& graph, const NodeTable& nodes, ScopeSet scopes) {
+    const u32 n = u32(nodes.node_id.size()), k = u32(nodes.cluster_id.size());
+    ClusterIndex index{graph, {}, {}, {}, {}, scopes};
+    index.cluster.resize(n);
+    index.local.assign(n, 0);
+    index.member_off.assign(k + 1, 0);
+    for (u32 v = 0; v < n; v++) {
+        index.cluster[v] = nodes.core_cluster(v);
+        if (index.cluster[v] != NONE) index.member_off[index.cluster[v] + 1]++;
+    }
+    for (u32 c = 0; c < k; c++) index.member_off[c + 1] += index.member_off[c];
 
+    index.members.resize(index.member_off[k]);
+    std::vector<u64> pos(index.member_off.begin(), index.member_off.end() - 1);
+    for (u32 v = 0; v < n; v++) {
+        const u32 c = index.cluster[v];
+        if (c == NONE) continue;
+        index.local[v] = u32(pos[c] - index.member_off[c]);
+        index.members[pos[c]++] = v;
+    }
+    return index;
+}
+
+namespace {
+
+constexpr double PROGRESS_SECONDS = 10;
+
+struct ExtractedCluster {
     Subgraph subgraph;
-    subgraph.off.assign(n + 1, 0);
-    std::vector<u64> boundary;  // (candidate << 32) | local member
+    std::vector<u64> boundary;  // (candidate << 32) | local member, one per crossing edge
+};
+
+ExtractedCluster extract_cluster(const ClusterIndex& index, u32 c) {
+    const Graph& graph = index.graph;
+    const u32* members = index.members.data() + index.member_off[c];
+    const u32 n = u32(index.size(c));
+    ExtractedCluster out;
+    out.subgraph.off.assign(n + 1, 0);
     for (u32 i = 0; i < n; i++) {
         const u32 v = members[i];
-        for (u64 e = index.graph.off[v]; e < index.graph.off[v + 1]; e++) {
-            const u32 x = index.graph.adj[e];
+        for (u64 e = graph.off[v]; e < graph.off[v + 1]; e++) {
+            const u32 x = graph.adj[e];
             if (index.cluster[x] == c)
-                subgraph.adj.push_back(index.local[x]);
+                out.subgraph.adj.push_back(index.local[x]);
             else if (index.wanted(x))
-                boundary.push_back(u64(x) << 32 | i);
+                out.boundary.push_back(u64(x) << 32 | i);
         }
-        subgraph.off[i + 1] = subgraph.adj.size();
+        out.subgraph.off[i + 1] = out.subgraph.adj.size();
     }
+    return out;
+}
 
-    ClusterResult r;
-    if (boundary.empty()) return r;
+struct CandidateGroups {
+    std::vector<u32> node;                // candidates, increasing
+    std::vector<u32> group;               // index into distinct, for each candidate
+    std::vector<AttachmentSet> distinct;  // point into attach
+    std::vector<u32> attach;
+
+    CandidateGroups() = default;
+    CandidateGroups(CandidateGroups&&) = default;  // moving keeps the pointers valid
+    CandidateGroups(const CandidateGroups&) = delete;
+};
+
+CandidateGroups group_by_attachment(std::vector<u64>&& boundary, int threads) {
+    CandidateGroups out;
     par_sort(boundary.begin(), boundary.end(), threads);
 
     // Attachment set of candidate j is attach[start[j] .. start[j+1]).
-    std::vector<u32> attach(boundary.size());
+    out.attach.resize(boundary.size());
     std::vector<u64> start;
     for (size_t i = 0; i < boundary.size(); i++) {
         const u32 x = u32(boundary[i] >> 32);
-        if (r.node.empty() || r.node.back() != x) {
-            r.node.push_back(x);
+        if (out.node.empty() || out.node.back() != x) {
+            out.node.push_back(x);
             start.push_back(i);
         }
-        attach[i] = u32(boundary[i]);
+        out.attach[i] = u32(boundary[i]);
     }
     start.push_back(boundary.size());
     std::vector<u64>().swap(boundary);
 
     // Lexicographic order puts equal sets together, and sets sharing a first member
     // close to each other, so that batches have overlapping frontiers.
-    auto range = [&](u32 j) {
-        return AttachmentSet{&attach[start[j]], attach.data() + start[j + 1]};
+    auto set_of = [&](u32 j) {
+        return AttachmentSet{out.attach.data() + start[j], out.attach.data() + start[j + 1]};
     };
-    std::vector<u32> order(r.node.size());
-    std::iota(order.begin(), order.end(), 0u);
-
     auto less = [&](u32 a, u32 b) {
-        AttachmentSet p = range(a), q = range(b);
+        AttachmentSet p = set_of(a), q = set_of(b);
         return std::lexicographical_compare(p.begin, p.end, q.begin, q.end);
     };
+    std::vector<u32> order(out.node.size());
+    std::iota(order.begin(), order.end(), 0u);
     par_sort(order.begin(), order.end(), less, threads);
 
-    std::vector<AttachmentSet> distinct;
-    r.hist_index.resize(order.size());
+    out.group.resize(order.size());
     for (u32 j : order) {
-        AttachmentSet p = range(j);
-        if (distinct.empty() ||
-            !std::equal(p.begin, p.end, distinct.back().begin, distinct.back().end))
-            distinct.push_back(p);
-        r.hist_index[j] = u32(distinct.size() - 1);
+        AttachmentSet p = set_of(j);
+        if (out.distinct.empty() || !std::equal(p.begin, p.end, out.distinct.back().begin,
+                                                out.distinct.back().end))
+            out.distinct.push_back(p);
+        out.group[j] = u32(out.distinct.size() - 1);
     }
+    return out;
+}
 
-    r.hists.resize(distinct.size());
-    const i64 batches = i64((distinct.size() + BATCH_SIZE - 1) / BATCH_SIZE);
+std::vector<Hist> run_batches(const Subgraph& subgraph, const std::vector<AttachmentSet>& sets,
+                              int threads) {
+    std::vector<Hist> hists(sets.size());
+    const i64 batches = i64((sets.size() + BATCH_SIZE - 1) / BATCH_SIZE);
     const double began = now_seconds();
     double last = began;
     i64 done = 0;
 #pragma omp parallel for schedule(dynamic) num_threads(threads) if (threads > 1)
     for (i64 b = 0; b < batches; b++) {
         const size_t lo = size_t(b) * BATCH_SIZE;
-        const u32 count = u32(std::min<size_t>(BATCH_SIZE, distinct.size() - lo));
-        batched_bfs(subgraph, &distinct[lo], count, &r.hists[lo]);
+        const u32 count = u32(std::min<size_t>(BATCH_SIZE, sets.size() - lo));
+        batched_bfs(subgraph, &sets[lo], count, &hists[lo]);
         if (threads > 1) {
 #pragma omp critical(progress)
             {
                 done++;
-                if (now_seconds() - last > 10) {
+                if (now_seconds() - last > PROGRESS_SECONDS) {
                     last = now_seconds();
-                    fprintf(stderr, "  cluster of %u nodes: %ld of %ld batches after %.0fs\n", n,
-                            long(done), long(batches), last - began);
+                    fprintf(stderr, "  cluster of %u nodes: %ld of %ld batches after %.0fs\n",
+                            subgraph.n(), long(done), long(batches), last - began);
                 }
             }
         }
     }
-    return r;
+    return hists;
+}
+
+}  // namespace
+
+ClusterResult compute_cluster_distances(const ClusterIndex& index, u32 c, int threads) {
+    ExtractedCluster cluster = extract_cluster(index, c);
+    if (cluster.boundary.empty()) return {};
+    CandidateGroups groups = group_by_attachment(std::move(cluster.boundary), threads);
+    std::vector<Hist> hists = run_batches(cluster.subgraph, groups.distinct, threads);
+    return {std::move(groups.node), std::move(groups.group), std::move(hists)};
 }

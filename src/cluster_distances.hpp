@@ -18,8 +18,11 @@ struct ClusterIndex {
     Scope scope(u32 x) const {
         return cluster[x] == NONE ? Scope::Unclustered : Scope::Clustered;
     }
+    u64 size(u32 c) const { return member_off[c + 1] - member_off[c]; }
     bool wanted(u32 x) const { return scopes.has(scope(x)); }
 };
+
+ClusterIndex make_cluster_index(const Graph& graph, const NodeTable& nodes, ScopeSet scopes);
 
 struct ClusterResult {
     std::vector<u32> node;        // candidates, increasing

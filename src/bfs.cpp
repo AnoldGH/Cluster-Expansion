@@ -4,6 +4,9 @@
 
 namespace {
 
+// Tuning: pull when the frontier has more than 1/PULL_FRACTION of the edges.
+constexpr u64 PULL_FRACTION = 4;
+
 template <int W>
 struct Bits {
     u64 w[W];
@@ -46,80 +49,104 @@ struct ColumnCounter {
 };
 
 template <int W>
-void bfs_batch(const Subgraph& g, const AttachmentSet* sources, u32 count, Hist* out) {
-    const u32 n = g.n();
-    std::vector<Bits<W>> seen(n, Bits<W>{}), cur(n, Bits<W>{}), next(n, Bits<W>{});
-    std::vector<u32> frontier, touched;
-    Bits<W> full{};
-    for (u32 k = 0; k < count; k++) full.w[k / 64] |= u64(1) << (k % 64);
+struct BfsState {
+    std::vector<Bits<W>> seen, cur, next;
+    std::vector<u32> frontier;  // members with a bit in cur
+    std::vector<u32> touched;   // members with a bit in next
+    Bits<W> full{};             // one bit per attachment set in the batch
 
-    u64 remaining = u64(n) * count;  // (member, candidate) pairs without a distance
-    for (u32 k = 0; k < count; k++) {
-        out[k].assign(2, 0);
-        out[k][1] = u32(sources[k].end - sources[k].begin);
-        remaining -= out[k][1];
-        for (const u32* s = sources[k].begin; s != sources[k].end; s++) {
-            if (!cur[*s].any()) frontier.push_back(*s);
-            cur[*s].w[k / 64] |= u64(1) << (k % 64);
+    explicit BfsState(u32 n) : seen(n, Bits<W>{}), cur(n, Bits<W>{}), next(n, Bits<W>{}) {}
+};
+
+// Pull: each unfinished member gathers from its neighbours.
+template <int W>
+void pull_step(const Subgraph& g, BfsState<W>& s) {
+    const u32 n = g.n();
+    for (u32 u = 0; u < n; u++) {
+        Bits<W> missing;
+        for (int i = 0; i < W; i++) missing.w[i] = s.full.w[i] & ~s.seen[u].w[i];
+        if (!missing.any()) continue;
+        Bits<W> got{};
+        for (u64 e = g.off[u]; e < g.off[u + 1]; e++) {
+            const Bits<W>& f = s.cur[g.adj[e]];
+            u64 lack = 0;
+            for (int i = 0; i < W; i++) {
+                got.w[i] |= f.w[i];
+                lack |= missing.w[i] & ~got.w[i];
+            }
+            if (!lack) break;
+        }
+        for (int i = 0; i < W; i++) got.w[i] &= missing.w[i];
+        if (!got.any()) continue;
+        s.next[u] = got;
+        s.touched.push_back(u);
+    }
+}
+
+// Push: frontier members scatter to their neighbours.
+template <int W>
+void push_step(const Subgraph& g, BfsState<W>& s) {
+    for (u32 v : s.frontier) {
+        const Bits<W> from = s.cur[v];
+        for (u64 e = g.off[v]; e < g.off[v + 1]; e++) {
+            const u32 u = g.adj[e];
+            u64 fresh = 0, had = 0;
+            for (int i = 0; i < W; i++) {
+                had |= s.next[u].w[i];
+                u64 x = from.w[i] & ~s.seen[u].w[i];
+                s.next[u].w[i] |= x;
+                fresh |= x;
+            }
+            if (fresh && !had) s.touched.push_back(u);
         }
     }
-    for (u32 v : frontier) seen[v] = cur[v];
+}
 
-    while (remaining && !frontier.empty()) {
+template <int W>
+void bfs_batch(const Subgraph& g, const AttachmentSet* sources, u32 count, Hist* out) {
+    const u32 n = g.n();
+    BfsState<W> s(n);
+    u64 remaining = u64(n) * count;  // (member, set) pairs without a distance
+
+    // Distance 1: the attachment sets themselves.
+    for (u32 k = 0; k < count; k++) {
+        const u64 bit = u64(1) << (k % 64);
+        s.full.w[k / 64] |= bit;
+        for (const u32* v = sources[k].begin; v != sources[k].end; v++) {
+            if (!s.cur[*v].any()) s.frontier.push_back(*v);
+            s.cur[*v].w[k / 64] |= bit;
+        }
+        out[k] = {0, sources[k].size()};
+        remaining -= sources[k].size();
+    }
+    for (u32 v : s.frontier) s.seen[v] = s.cur[v];
+
+    // Each round finds the members one step further away.
+    while (remaining && !s.frontier.empty()) {
+        u64 frontier_edges = 0;
+        for (u32 v : s.frontier) frontier_edges += g.off[v + 1] - g.off[v];
+        s.touched.clear();
+        if (frontier_edges > g.adj.size() / PULL_FRACTION)
+            pull_step(g, s);
+        else
+            push_step(g, s);
+
+        for (u32 v : s.frontier) s.cur[v] = Bits<W>{};
         ColumnCounter<W> counter;
-        u64 work = 0;
-        for (u32 v : frontier) work += g.off[v + 1] - g.off[v];
-        touched.clear();
-        if (work > g.adj.size() / 4) {
-            // Pull: each unfinished member gathers from its neighbours.
-            for (u32 u = 0; u < n; u++) {
-                Bits<W> missing;
-                for (int i = 0; i < W; i++) missing.w[i] = full.w[i] & ~seen[u].w[i];
-                if (!missing.any()) continue;
-                Bits<W> got{};
-                for (u64 e = g.off[u]; e < g.off[u + 1]; e++) {
-                    const Bits<W>& f = cur[g.adj[e]];
-                    u64 lack = 0;
-                    for (int i = 0; i < W; i++) {
-                        got.w[i] |= f.w[i];
-                        lack |= missing.w[i] & ~got.w[i];
-                    }
-                    if (!lack) break;
-                }
-                for (int i = 0; i < W; i++) got.w[i] &= missing.w[i];
-                if (!got.any()) continue;
-                next[u] = got;
-                touched.push_back(u);
-            }
-        } else {
-            // Push: frontier members scatter to their neighbours.
-            for (u32 v : frontier)
-                for (u64 e = g.off[v]; e < g.off[v + 1]; e++) {
-                    const u32 u = g.adj[e];
-                    u64 fresh = 0, had = 0;
-                    for (int i = 0; i < W; i++) {
-                        had |= next[u].w[i];
-                        u64 x = cur[v].w[i] & ~seen[u].w[i];
-                        next[u].w[i] |= x;
-                        fresh |= x;
-                    }
-                    if (fresh && !had) touched.push_back(u);
-                }
+        for (u32 u : s.touched) {
+            for (int i = 0; i < W; i++) s.seen[u].w[i] |= s.next[u].w[i];
+            counter.add(s.next[u]);
         }
-        for (u32 v : frontier) cur[v] = Bits<W>{};
-        for (u32 u : touched) {
-            for (int i = 0; i < W; i++) seen[u].w[i] |= next[u].w[i];
-            counter.add(next[u]);
-        }
-        cur.swap(next);
-        frontier.swap(touched);
         counter.flush();
         for (u32 k = 0; k < count; k++)
             if (counter.total[k]) {
                 out[k].push_back(counter.total[k]);
                 remaining -= counter.total[k];
             }
+        s.cur.swap(s.next);
+        s.frontier.swap(s.touched);
     }
+
     for (u32 k = 0; k < count; k++) {
         u64 reached = 0;
         for (size_t d = 1; d < out[k].size(); d++) reached += out[k][d];
@@ -137,3 +164,5 @@ void batched_bfs(const Subgraph& g, const AttachmentSet* s, u32 count, Hist* out
     else
         bfs_batch<8>(g, s, count, out);
 }
+
+double bfs_state_bytes(u64 n) { return 3.0 * (BATCH_SIZE / 8) * double(n); }

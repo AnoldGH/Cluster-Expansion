@@ -66,18 +66,12 @@ IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& m
     return map;
 }
 
-}  // namespace
-
-void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, NodeTable& nodes,
-           Graph& graph) {
-    const IdMap map = collect_ids(edges, membership, nodes.node_id);
-    const size_t n = nodes.node_id.size();
-
+void build_clustering(const std::vector<IdPair>& membership, const IdMap& map, NodeTable& nodes) {
     for (auto& m : membership) nodes.cluster_id.push_back(m.b);
     std::sort(nodes.cluster_id.begin(), nodes.cluster_id.end());
     nodes.cluster_id.erase(std::unique(nodes.cluster_id.begin(), nodes.cluster_id.end()),
                            nodes.cluster_id.end());
-    nodes.raw_cluster.assign(n, NONE);
+    nodes.raw_cluster.assign(nodes.node_id.size(), NONE);
     nodes.cluster_size.assign(nodes.cluster_id.size(), 0);
     for (auto& m : membership) {
         u32 v = map(m.a);
@@ -90,7 +84,10 @@ void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, N
         nodes.raw_cluster[v] = c;
         nodes.cluster_size[c]++;
     }
+}
 
+// Consumes the edges, replacing original ids with internal ones on the way.
+void build_adjacency(std::vector<IdPair>&& edges, const IdMap& map, size_t n, Graph& graph) {
     // Compressed adjacency with both directions of every edge, then sort and deduplicate.
     std::vector<u64> off(n + 1, 0);
 #pragma omp parallel for
@@ -133,4 +130,13 @@ void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, N
                   adj.begin() + graph.off[v]);
     adj.resize(graph.off[n]);
     graph.adj.swap(adj);
+}
+
+}  // namespace
+
+void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, NodeTable& nodes,
+           Graph& graph) {
+    const IdMap map = collect_ids(edges, membership, nodes.node_id);
+    build_clustering(membership, map, nodes);
+    build_adjacency(std::move(edges), map, nodes.node_id.size(), graph);
 }
