@@ -3,6 +3,11 @@
 Expands a disjoint clustering by adding nodes to clusters they are close to, using the
 distance-based criterion in `OAC_extensions_2026_2027.pdf`.
 
+Building requires C++17, OpenMP and the HDF5 development libraries including
+the C++ bindings (for example, `libhdf5-dev` on Debian). The Makefile checks
+pkg-config and Conda. Use `make HDF5_PREFIX=/path/to/hdf5` for a custom installation.
+Run `make clean` before switching HDF5 installations.
+
 ```
 make            # g++ with C++17 and OpenMP; use `make ARCH=x86-64` on CPUs without AVX2
 make test       # compares against a direct Python implementation of the definitions
@@ -22,7 +27,7 @@ IDs may span the full signed 64-bit range. Missing parent directories for
 `--stats-dir` are created automatically by `dist`.
 
 The [third-party headers](third_party/README.md) are included for offline builds.
-No separate CLI or JSON library installation is needed.
+CLI11, nlohmann/json, mio and xxHash need no separate installation.
 
 ## Choose candidates
 
@@ -41,6 +46,10 @@ the candidate plus the core. See [rules and worked example](docs/method.md).
 
 ## Statistics directory
 
+The cache is now `statistics.h5`. Recompute legacy `.bin` caches with `dist`.
+See the [HDF5 schema and Python example](docs/cache.md). To verify interoperability,
+run `make test-hdf5 PYTHON=/path/to/python` with an interpreter that has h5py.
+
 For each (x, C) pair, `dist` stores how many members of C are at distance 1, 2, 3, ... and how many
 are unreachable. Every statistic comes from that histogram, so changing `--stat` or `--B` never
 recomputes distances. `dist --scope unclustered` is enough for disjoint mode; a later run with
@@ -50,7 +59,7 @@ refuses to mix results from different inputs. `dump` writes the histograms as CS
 ## C++ experiments
 
 Build with `make build/libaugment.a`. Save this as `example.cpp` and compile with
-`g++ -std=c++17 -fopenmp -Isrc example.cpp build/libaugment.a -o example`.
+`g++ -std=c++17 -fopenmp -Isrc example.cpp build/libaugment.a $(make -s hdf5-libs) -o example`.
 
 ```cpp
 #include "augment.hpp"

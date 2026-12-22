@@ -1,7 +1,6 @@
 // CLI output and reporting for assign and dump.
 #include "assign_command.hpp"
 #include <cstdio>
-#include <filesystem>
 #include "selection.hpp"
 #include "store.hpp"
 
@@ -97,10 +96,9 @@ void run_dump(const std::string& stats_dir, const std::string& output) {
     const NodeTable nodes = load_nodes(stats_dir);
     Output out(output);
     fprintf(out.f, "node_id,cluster_id,unreachable,histogram\n");
-    bool any = false;
+    const auto scopes = cached_scopes(stats_dir, nodes, false);
     for (Scope scope : ALL_SCOPES) {
-        if (!std::filesystem::exists(pairs_path(stats_dir, scope))) continue;
-        any = true;
+        if (!scopes.has(scope)) continue;
         const PairStats stats = load_pairs(stats_dir, scope, nodes);
         stats.for_each_pair([&](u32 node, u32 cluster, u32 hist) {
             const auto view = stats.histogram(hist);
@@ -111,6 +109,6 @@ void run_dump(const std::string& stats_dir, const std::string& output) {
             fputc('\n', out.f);
         });
     }
-    if (!any) throw Error("no distances stored in " + stats_dir);
+    if (scopes.empty()) throw Error("no distances stored in " + stats_dir);
     out.done();
 }

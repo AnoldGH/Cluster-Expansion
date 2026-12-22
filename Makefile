@@ -4,11 +4,27 @@ ARCH ?= x86-64-v3
 CXXFLAGS ?= -O3 -march=$(ARCH)
 FLAGS = -std=c++17 -fopenmp -Wall -Wextra
 
+# Use pkg-config when available, otherwise look for HDF5 in Conda.
+ifeq ($(shell pkg-config --exists hdf5 2>/dev/null && echo yes),)
+CONDA_BASE := $(patsubst %/bin/conda,%,$(CONDA_EXE))
+CONDA_HEADERS := $(wildcard $(addsuffix /include/H5Cpp.h,$(CONDA_PREFIX) $(CONDA_BASE)))
+HDF5_PREFIX ?= $(patsubst %/include/H5Cpp.h,%,$(firstword $(CONDA_HEADERS)))
+endif
+
+ifneq ($(HDF5_PREFIX),)
+HDF5_CFLAGS ?= -isystem $(HDF5_PREFIX)/include
+HDF5_LIBS ?= -L$(HDF5_PREFIX)/lib -Wl,-rpath,$(HDF5_PREFIX)/lib -lhdf5_cpp -lhdf5
+else
+HDF5_CFLAGS ?= $(shell pkg-config --cflags hdf5)
+HDF5_LIBS ?= -lhdf5_cpp $(shell pkg-config --libs hdf5)
+endif
+
 OBJECTS = $(patsubst src/%.cpp,build/%.o,$(wildcard src/*.cpp))
 
 cluster_augment: $(OBJECTS)
-	$(CXX) $(CXXFLAGS) $(FLAGS) -o $@ $^
+	$(CXX) $(CXXFLAGS) $(FLAGS) -o $@ $^ $(HDF5_LIBS)
 
+build/store.o: FLAGS += $(HDF5_CFLAGS)
 build/%.o: src/%.cpp Makefile
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $(FLAGS) -Ithird_party -MMD -MP -c -o $@ $<
@@ -17,7 +33,7 @@ build/%.o: src/%.cpp Makefile
 
 # Test methods are independent; run them side by side.
 TESTS = definition_0 definition_1 definition_2 definition_3 \
-        large_cluster_many_batches ties_are_random_and_reproducible reuse_and_errors cli_and_ids
+        large_cluster_many_batches ties_are_random_and_reproducible reuse_and_errors cli_and_ids empty_and_recovery
 test: cluster_augment test-api
 	@printf '%s\n' $(TESTS) | xargs -P 7 -I{} python3 tests/test_cluster_augment.py Tests.test_{}
 
@@ -32,7 +48,7 @@ build/libaugment.a: $(LIB_OBJECTS)
 	ar rcs $@ $^
 
 build/test_api: tests/test_api.cpp src/augment.hpp build/libaugment.a
-	$(CXX) $(CXXFLAGS) $(FLAGS) -Isrc -o $@ $< build/libaugment.a
+	$(CXX) $(CXXFLAGS) $(FLAGS) -Isrc -o $@ $< build/libaugment.a $(HDF5_LIBS)
 
 .PHONY: test-api
 test-api: cluster_augment build/test_api
@@ -41,3 +57,11 @@ test-api: cluster_augment build/test_api
 	@printf '%s\n' '-5,100' '11,100' '33,200' '44,200' '99,300' > build/api/clusters
 	./cluster_augment dist --threads 2 --force --edgelist build/api/edges --clustering build/api/clusters --stats-dir build/api
 	OMP_NUM_THREADS=2 ./build/test_api build/api
+
+PYTHON ?= python3
+.PHONY: test-hdf5 hdf5-libs
+test-hdf5: test-api
+	$(PYTHON) tests/test_hdf5.py
+
+hdf5-libs:
+	@echo $(HDF5_LIBS)

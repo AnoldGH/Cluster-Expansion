@@ -1,168 +1,183 @@
-// Binary files in the statistics directory. Each is a Header followed by arrays, and each
-// array is its length (u64) followed by its elements in native byte order.
+// HDF5 schema and Python examples are in docs/cache.md.
 #include "store.hpp"
-
-#include <sys/stat.h>
+#include <H5Cpp.h>
+#include <algorithm>
+#include <filesystem>
 #include <unistd.h>
 
-#include <cstdio>
-#include <filesystem>
-
 namespace {
+namespace fs = std::filesystem;
+constexpr u64 SCHEMA = 1;
 
-// The first 8 bytes of every file. Change the number at the end if the format changes.
-constexpr u64 MAGIC = 0x3153544154534143ULL;  // "CASTATS1"
+std::string cache_path(const std::string& dir) {
+    return (fs::path(dir) / "statistics.h5").string();
+}
 
-struct Header {
-    u64 magic;
-    u64 graph_hash, clustering_hash;  // identify the input files
-    u64 num_arrays;                   // for information; not checked when reading
-};
+// HDF5 C++ exceptions do not derive from std::exception.
+template <class Operation>
+void with_file(const std::string& path, unsigned flags, Operation operation) {
+    try {
+        H5::H5File file(path, flags);
+        operation(file);
+        file.close();
+    } catch (const H5::Exception& e) {
+        throw Error(path + ": " + e.getDetailMsg());
+    }
+}
 
-// Writes one file. Usage: construct, call array() for each array, then commit().
-//
-// The data goes to a temporary file, which commit() renames to the final name. If the program
-// stops before that, the final name never refers to an incomplete file.
-struct Writer {
-    std::string path;  // final name
-    std::string tmp;   // temporary name
-    FILE* f;           // null once committed
-    Writer(const std::string& p, const NodeTable& nodes, u64 num_arrays)
-        : path(p), tmp(p + ".tmp." + std::to_string(getpid())), f(fopen(tmp.c_str(), "wb")) {
-        if (!f) throw Error("cannot write " + tmp);
-        Header header{MAGIC, nodes.graph_hash, nodes.clustering_hash, num_arrays};
-        bytes(&header, sizeof header);
-    }
-    // Deletes the temporary file if commit() was not reached.
-    ~Writer() {
-        if (f) {
-            fclose(f);
-            std::error_code ignored;
-            std::filesystem::remove(tmp, ignored);
-        }
-    }
-    // Writes n bytes starting at p.
-    void bytes(const void* p, size_t n) {
-        if (n && fwrite(p, 1, n, f) != n) throw Error("write failed (disk full?): " + tmp);
-    }
-    // Writes the length of v, then its elements.
-    template <class T>
-    void array(const std::vector<T>& v) {
-        u64 n = v.size();
-        bytes(&n, sizeof n);
-        bytes(v.data(), n * sizeof(T));
-    }
-    // Finishes the file and gives it its final name.
-    void commit() {
-        int rc = fclose(f);
-        f = nullptr;
-        std::error_code error;
-        if (rc == 0) std::filesystem::rename(tmp, path, error);
-        if (rc != 0 || error) {
-            std::error_code ignored;
-            std::filesystem::remove(tmp, ignored);
-            throw Error("cannot finish writing " + path);
-        }
-    }
-};
+const H5::PredType& type_of(u32) { return H5::PredType::NATIVE_UINT32; }
+const H5::PredType& type_of(u64) { return H5::PredType::NATIVE_UINT64; }
+const H5::PredType& type_of(i64) { return H5::PredType::NATIVE_INT64; }
 
-// Reads one file. The arrays must be read in the order in which they were written.
-//
-// Every size is compared with what is left of the file before it is used, so a damaged file
-// gives an error message instead of a crash.
-struct Reader {
-    std::string path;
-    FILE* f;
-    u64 left = 0;  // bytes not read yet
-    Header header;
-    explicit Reader(const std::string& p) : path(p), f(fopen(p.c_str(), "rb")) {
-        if (!f) throw Error("cannot open " + p);
-        struct stat st;
-        fstat(fileno(f), &st);
-        left = st.st_size;
-        bytes(&header, sizeof header);
-        if (header.magic != MAGIC) throw Error("not a statistics file: " + p);
-    }
-    ~Reader() { fclose(f); }
-    // Reads n bytes into the memory at p.
-    void bytes(void* p, size_t n) {
-        if (n > left || (n && fread(p, 1, n, f) != n)) throw Error("truncated file: " + path);
-        left -= n;
-    }
-    // Reads a length and that many elements into v.
-    template <class T>
-    void array(std::vector<T>& v) {
-        u64 n;
-        bytes(&n, sizeof n);
-        if (n > left / sizeof(T)) throw Error("truncated file: " + path);
-        v.resize(n);
-        bytes(v.data(), n * sizeof(T));
-    }
-};
+void attribute(H5::H5File& file, const char* name, u64 value) {
+    auto attr = file.createAttribute(name, type_of(value), H5::DataSpace(H5S_SCALAR));
+    attr.write(type_of(value), &value);
+}
 
+u64 attribute(H5::H5File& file, const char* name) {
+    auto attr = file.openAttribute(name);
+    if (attr.getSpace().getSimpleExtentNpoints() != 1) throw Error("invalid cache attribute");
+    u64 value = 0;
+    attr.read(type_of(value), &value);
+    return value;
+}
+
+template <class T>
+void write(H5::Group& group, const char* name, const std::vector<T>& values) {
+    hsize_t size = values.size();
+    auto dataset = group.createDataSet(name, type_of(T{}), H5::DataSpace(1, &size));
+    if (size) dataset.write(values.data(), type_of(T{}));
+}
+
+template <class T>
+void read(H5::Group& group, const char* name, std::vector<T>& values) {
+    auto dataset = group.openDataSet(name);
+    auto space = dataset.getSpace();
+    if (space.getSimpleExtentNdims() != 1) throw Error(std::string("expected a vector: ") + name);
+    hsize_t size;
+    space.getSimpleExtentDims(&size);
+    values.resize(size);
+    if (size) dataset.read(values.data(), type_of(T{}));
+}
+
+bool matches(H5::H5File& file, const NodeTable& nodes) {
+    return attribute(file, "schema_version") == SCHEMA &&
+           attribute(file, "edgelist_xxh3") == nodes.graph_hash &&
+           attribute(file, "clustering_xxh3") == nodes.clustering_hash;
+}
+
+bool valid_offsets(const std::vector<u64>& offsets, size_t end) {
+    return !offsets.empty() && offsets.front() == 0 && offsets.back() == end &&
+           std::is_sorted(offsets.begin(), offsets.end());
+}
 }  // namespace
 
-std::string nodes_path(const std::string& dir) { return (std::filesystem::path(dir) / "nodes.bin").string(); }
-std::string pairs_path(const std::string& dir, Scope scope) {
-    return (std::filesystem::path(dir) / (scope_name(scope) + ".bin")).string();
+ScopeSet cached_scopes(const std::string& dir, const NodeTable& nodes, bool force) {
+    ScopeSet result{false, false};
+    const auto path = cache_path(dir);
+    if (!fs::exists(path)) return result;
+    with_file(path, H5F_ACC_RDONLY, [&](H5::H5File& file) {
+        if (!matches(file, nodes)) {
+            if (!force) throw Error(path + " holds a different network, clustering or schema; "
+                                    "use another --stats-dir or --force");
+            return;
+        }
+        result = {file.exists("unclustered"), file.exists("clustered")};
+    });
+    return result;
 }
 
-bool peek_hashes(const std::string& path, u64& graph_hash, u64& clustering_hash) {
-    if (!std::filesystem::exists(path)) return false;
-    Reader file(path);
-    graph_hash = file.header.graph_hash;
-    clustering_hash = file.header.clustering_hash;
-    return true;
+CacheWriter::CacheWriter(const std::string& dir)
+    : path(cache_path(dir)), temporary(path + ".tmp." + std::to_string(getpid())) {}
+
+CacheWriter::~CacheWriter() {
+    std::error_code ignored;
+    if (!temporary.empty()) fs::remove(temporary, ignored);
 }
 
-void save_nodes(const std::string& dir, const NodeTable& nodes) {
-    Writer file(nodes_path(dir), nodes, 4);
-    file.array(nodes.node_id);
-    file.array(nodes.cluster_id);
-    file.array(nodes.raw_cluster);
-    file.array(nodes.cluster_size);
-    file.commit();
+void CacheWriter::write_nodes(const NodeTable& nodes, ScopeSet keep) {
+    with_file(temporary, H5F_ACC_TRUNC, [&](H5::H5File& file) {
+        attribute(file, "schema_version", SCHEMA);
+        attribute(file, "edgelist_xxh3", nodes.graph_hash);
+        attribute(file, "clustering_xxh3", nodes.clustering_hash);
+        auto group = file.createGroup("nodes");
+        write(group, "node_id", nodes.node_id);
+        write(group, "cluster_id", nodes.cluster_id);
+        write(group, "raw_cluster", nodes.raw_cluster);
+        write(group, "cluster_size", nodes.cluster_size);
+        if (keep.empty()) return;
+        with_file(path, H5F_ACC_RDONLY, [&](H5::H5File& old) {
+            if (!matches(old, nodes)) throw Error("cache changed during computation");
+            for (Scope scope : ALL_SCOPES) {
+                if (!keep.has(scope)) continue;
+                const auto name = scope_name(scope);
+                if (H5Ocopy(old.getId(), name.c_str(), file.getId(), name.c_str(),
+                            H5P_DEFAULT, H5P_DEFAULT) < 0)
+                    throw Error("cannot copy cached scope " + name);
+            }
+        });
+    });
+}
+
+void CacheWriter::write_pairs(Scope scope, const PairStats& stats) {
+    with_file(temporary, H5F_ACC_RDWR, [&](H5::H5File& file) {
+        auto group = file.createGroup(scope_name(scope));
+        write(group, "cluster_off", stats.cluster_off);
+        write(group, "node", stats.node);
+        write(group, "hist_index", stats.hist_index);
+        write(group, "hist_off", stats.hist_off);
+        write(group, "hist", stats.hist);
+    });
+}
+
+void CacheWriter::commit() {
+    fs::rename(temporary, path);
+    temporary.clear();
 }
 
 NodeTable load_nodes(const std::string& dir) {
-    if (!std::filesystem::exists(nodes_path(dir)))
-        throw Error("no statistics in " + dir + "; run 'cluster_augment dist' first");
-    Reader file(nodes_path(dir));
+    const auto path = cache_path(dir);
+    if (!fs::exists(path)) throw Error("no statistics in " + dir + "; run 'cluster_augment dist' first");
     NodeTable nodes;
-    nodes.graph_hash = file.header.graph_hash;
-    nodes.clustering_hash = file.header.clustering_hash;
-    file.array(nodes.node_id);
-    file.array(nodes.cluster_id);
-    file.array(nodes.raw_cluster);
-    file.array(nodes.cluster_size);
+    with_file(path, H5F_ACC_RDONLY, [&](H5::H5File& file) {
+        if (attribute(file, "schema_version") != SCHEMA) throw Error("unsupported cache schema");
+        nodes.graph_hash = attribute(file, "edgelist_xxh3");
+        nodes.clustering_hash = attribute(file, "clustering_xxh3");
+        auto group = file.openGroup("nodes");
+        read(group, "node_id", nodes.node_id);
+        read(group, "cluster_id", nodes.cluster_id);
+        read(group, "raw_cluster", nodes.raw_cluster);
+        read(group, "cluster_size", nodes.cluster_size);
+    });
+    if (nodes.node_id.size() != nodes.raw_cluster.size() ||
+        nodes.cluster_id.size() != nodes.cluster_size.size()) throw Error("invalid node table");
+    for (u32 c : nodes.raw_cluster)
+        if (c != NONE && c >= nodes.cluster_id.size()) throw Error("invalid cluster index");
     return nodes;
 }
 
-void save_pairs(const std::string& dir, Scope scope, const NodeTable& nodes,
-                const PairStats& stats) {
-    Writer file(pairs_path(dir, scope), nodes, 5);
-    file.array(stats.cluster_off);
-    file.array(stats.node);
-    file.array(stats.hist_index);
-    file.array(stats.hist_off);
-    file.array(stats.hist);
-    file.commit();
-}
-
 PairStats load_pairs(const std::string& dir, Scope scope, const NodeTable& nodes) {
-    const std::string path = pairs_path(dir, scope);
-    if (!std::filesystem::exists(path))
-        throw Error("distances for " + scope_name(scope) + " nodes are missing from " + dir +
-                    "; run 'cluster_augment dist' with --scope " + scope_name(scope) + " or all");
-    Reader file(path);
-    if (file.header.graph_hash != nodes.graph_hash ||
-        file.header.clustering_hash != nodes.clustering_hash)
-        throw Error(path + " was computed from different inputs than nodes.bin");
     PairStats stats;
-    file.array(stats.cluster_off);
-    file.array(stats.node);
-    file.array(stats.hist_index);
-    file.array(stats.hist_off);
-    file.array(stats.hist);
+    const auto name = scope_name(scope);
+    with_file(cache_path(dir), H5F_ACC_RDONLY, [&](H5::H5File& file) {
+        if (!matches(file, nodes)) throw Error("cache changed while reading " + dir);
+        if (!file.exists(name))
+            throw Error("distances for " + name + " nodes are missing from " + dir +
+                        "; run 'cluster_augment dist' with --scope " + name + " or all");
+        auto group = file.openGroup(name);
+        read(group, "cluster_off", stats.cluster_off);
+        read(group, "node", stats.node);
+        read(group, "hist_index", stats.hist_index);
+        read(group, "hist_off", stats.hist_off);
+        read(group, "hist", stats.hist);
+    });
+    if (stats.cluster_off.size() != nodes.cluster_id.size() + 1 ||
+        !valid_offsets(stats.cluster_off, stats.node.size()) ||
+        !valid_offsets(stats.hist_off, stats.hist.size()) ||
+        std::adjacent_find(stats.hist_off.begin(), stats.hist_off.end()) != stats.hist_off.end() ||
+        stats.node.size() != stats.hist_index.size()) throw Error("invalid pair table");
+    for (size_t i = 0; i < stats.node.size(); ++i)
+        if (stats.node[i] >= nodes.node_id.size() || stats.hist_index[i] >= stats.histogram_count())
+            throw Error("invalid candidate or histogram index");
     return stats;
 }

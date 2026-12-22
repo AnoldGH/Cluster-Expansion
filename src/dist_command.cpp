@@ -23,11 +23,12 @@ std::string hex_hash(u64 hash) {
     return out.str();
 }
 
-// Cache validation uses the binary headers. The JSON is for inspection.
+// Cache validation uses the HDF5 attributes. The JSON is for inspection.
 void write_meta(const DistOptions& o, const NodeTable& nodes, const Graph& graph) {
     const nlohmann::json metadata = {
         {"edgelist", o.edgelist},
         {"clustering", o.clustering},
+        {"hash_algorithm", "XXH3_64bits"},
         {"edgelist_hash", hex_hash(nodes.graph_hash)},
         {"clustering_hash", hex_hash(nodes.clustering_hash)},
         {"nodes", nodes.node_id.size()},
@@ -42,44 +43,6 @@ void write_meta(const DistOptions& o, const NodeTable& nodes, const Graph& graph
     if (!out) throw Error("cannot write " + path.string());
 }
 
-// Decides which scopes still have to be computed, given what the statistics directory
-// already holds. Also creates the directory if it does not exist.
-//
-// `nodes` only needs its two hashes, which identify the input files.
-//
-//   directory holds               without --force          with --force
-//   nothing                       compute everything       compute everything
-//   results for the same inputs   compute what is missing  compute everything
-//   results for other inputs      error                    delete them, compute everything
-//
-// "Everything" means the scopes requested with --scope.
-ScopeSet plan_reuse(const DistOptions& o, const NodeTable& nodes) {
-    fs::create_directories(o.stats_dir);
-
-    ScopeSet todo = o.scopes;
-    u64 graph_hash, clustering_hash;
-    if (!peek_hashes(nodes_path(o.stats_dir), graph_hash, clustering_hash)) return todo;
-
-    const bool same_inputs =
-        graph_hash == nodes.graph_hash && clustering_hash == nodes.clustering_hash;
-    if (!same_inputs) {
-        if (!o.force)
-            throw Error(o.stats_dir +
-                        " holds distances for a different network or clustering; use another "
-                        "--stats-dir, or --force to replace them");
-        for (Scope s : ALL_SCOPES) fs::remove(pairs_path(o.stats_dir, s));
-        return todo;
-    }
-    if (o.force) return todo;
-    for (Scope s : ALL_SCOPES) {
-        const std::string path = pairs_path(o.stats_dir, s);
-        if (!todo.has(s) || !fs::exists(path)) continue;
-        fprintf(stderr, "%s already computed, reusing\n", path.c_str());
-        todo.remove(s);
-    }
-    return todo;
-}
-
 }  // namespace
 
 void run_dist(const DistOptions& o) {
@@ -92,7 +55,20 @@ void run_dist(const DistOptions& o) {
     auto membership = read_pairs(o.clustering, true, nodes.clustering_hash);
 
     // Step 2: check if saved intermediate results are reusable.
-    const ScopeSet todo = plan_reuse(o, nodes);
+    fs::create_directories(o.stats_dir);
+    // A full replacement can recover even when the previous file is unreadable.
+    const bool replace_all = o.force && o.scopes.clustered && o.scopes.unclustered;
+    ScopeSet keep = replace_all ? ScopeSet{false, false} : cached_scopes(o.stats_dir, nodes, o.force);
+    ScopeSet todo = o.scopes;
+    for (Scope scope : ALL_SCOPES) {
+        if (!todo.has(scope) || !keep.has(scope)) continue;
+        if (o.force) {
+            keep.remove(scope);
+        } else {
+            fprintf(stderr, "%s already computed, reusing\n", scope_name(scope).c_str());
+            todo.remove(scope);
+        }
+    }
     if (todo.empty()) return;
 
     // Step 3: construct internal graph and cluster representations.
@@ -102,17 +78,15 @@ void run_dist(const DistOptions& o) {
     fprintf(stderr, "loaded %zu nodes, %zu edges, %zu clusters in %.1fs\n", nodes.node_id.size(),
             graph.adj.size() / 2, nodes.cluster_id.size(), now_seconds() - began);
 
-    bool first = true;
+    CacheWriter cache(o.stats_dir);
+    cache.write_nodes(nodes, keep);
     compute_distances(graph, nodes, todo, o.mem_gb, [&](Scope scope, PairStats&& stats) {
-        if (first) {
-            save_nodes(o.stats_dir, nodes);
-            write_meta(o, nodes, graph);
-            first = false;
-        }
-        save_pairs(o.stats_dir, scope, nodes, stats);
+        cache.write_pairs(scope, stats);
         fprintf(stderr, "%s: %zu pairs, %zu distinct histograms\n",
-                pairs_path(o.stats_dir, scope).c_str(), stats.node.size(),
+                scope_name(scope).c_str(), stats.node.size(),
                 stats.histogram_count());
     }, /*progress=*/true);
+    cache.commit();
+    write_meta(o, nodes, graph);
     fprintf(stderr, "total %.1fs\n", now_seconds() - began);
 }

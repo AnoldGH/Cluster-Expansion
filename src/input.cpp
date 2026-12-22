@@ -5,11 +5,11 @@
 // `end` is just past the last one.
 #include "input.hpp"
 
-#include <fcntl.h>
+#define XXH_INLINE_ALL
+#include <xxhash.h>
+#include <mio.hpp>
 #include <omp.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
+#include <filesystem>
 
 #include <algorithm>
 #include <cctype>
@@ -17,80 +17,6 @@
 #include <cstring>
 
 namespace {
-
-// Makes the contents of a file available as one block of memory, data[0 .. size - 1],
-// without reading it all first. The memory is released automatically.
-struct MappedFile {
-    const char* data = nullptr;
-    size_t size = 0;
-    explicit MappedFile(const std::string& path) {
-        int fd = open(path.c_str(), O_RDONLY);
-        if (fd < 0) throw Error("cannot open " + path);
-        struct stat st;
-        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-            close(fd);
-            throw Error("not a regular file: " + path);
-        }
-        size = st.st_size;
-        if (size) {
-            void* p = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
-            if (p == MAP_FAILED) {
-                close(fd);
-                throw Error("cannot map " + path);
-            }
-            data = static_cast<const char*>(p);
-        }
-        close(fd);
-    }
-    ~MappedFile() {
-        if (data) munmap(const_cast<char*>(data), size);
-    }
-    MappedFile(const MappedFile&) = delete;
-    MappedFile& operator=(const MappedFile&) = delete;
-};
-
-// Mixes the bits of a number, so that similar inputs give unrelated outputs.
-u64 scramble(u64 x) {
-    x ^= x >> 30;
-    x *= 0xbf58476d1ce4e5b9ULL;
-    x ^= x >> 27;
-    x *= 0x94d049bb133111ebULL;
-    return x ^ (x >> 31);
-}
-
-// Hashes `len` bytes starting at p, eight at a time.
-//
-// Changing this, `scramble` or `fingerprint` makes the program treat all existing statistics
-// directories as belonging to other inputs.
-u64 hash_block(const char* p, size_t len) {
-    u64 h = 0x9e3779b97f4a7c15ULL;
-    for (; len >= 8; p += 8, len -= 8) {
-        u64 w;
-        memcpy(&w, p, 8);
-        h = (h ^ w) * 0x9fb21c651e98df25ULL;
-        h ^= h >> 32;
-    }
-    u64 w = 0;
-    memcpy(&w, p, len);
-    return scramble(h ^ w);
-}
-
-// Hashes the `size` bytes of a file. The file is split into blocks of a fixed size that are
-// hashed in parallel and then combined in order, so the result does not depend on the number
-// of threads.
-u64 fingerprint(const char* data, size_t size) {
-    const size_t block_size = size_t(1) << 24;  // 16 MiB
-    const size_t num_blocks = (size + block_size - 1) / block_size;  // rounded up
-    std::vector<u64> block_hash(num_blocks);
-#pragma omp parallel for schedule(dynamic)
-    for (size_t b = 0; b < num_blocks; b++) {
-        const size_t first = b * block_size;
-        block_hash[b] = hash_block(data + first, std::min(block_size, size - first));
-    }
-    u64 h = scramble(size + 1);
-    for (u64 x : block_hash) h = scramble(h ^ x) + 0x9e3779b97f4a7c15ULL;
-    return h;
-}
 
 // Whether c separates two columns.
 bool is_sep(char c) { return c == ',' || c == '\t' || c == ' ' || c == ';'; }
@@ -127,10 +53,18 @@ const char* line_end(const char* pos, const char* end) {
 }  // namespace
 
 std::vector<IdPair> read_pairs(const std::string& path, bool is_clustering, u64& hash) {
-    MappedFile file(path);
-    hash = fingerprint(file.data, file.size);
-    const char* begin = file.data;
-    const char* end = file.data + file.size;
+    if (!std::filesystem::is_regular_file(path)) throw Error("not a regular file: " + path);
+    // mmap requires a nonzero length. Empty edge lists and clusterings are valid.
+    if (std::filesystem::file_size(path) == 0) {
+        hash = XXH3_64bits("", 0);
+        return {};
+    }
+    std::error_code error;
+    auto file = mio::make_mmap_source(path, error);
+    if (error) throw Error("cannot map " + path + ": " + error.message());
+    hash = XXH3_64bits(file.data(), file.size());
+    const char* begin = file.data();
+    const char* end = begin + file.size();
 
     // Step 1: if the first line is not numeric, it is the header; continue after it.
     if (begin < end) {
@@ -180,7 +114,7 @@ std::vector<IdPair> read_pairs(const std::string& path, bool is_clustering, u64&
                 if (bad_line.empty()) bad_line = std::string(pos, std::min<size_t>(eol - pos, 100));
                 break;
             }
-            pos = eol + 1;
+            pos = eol < cut[i + 1] ? eol + 1 : eol;
         }
     }
     if (!bad_line.empty())

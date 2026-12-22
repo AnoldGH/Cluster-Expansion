@@ -209,10 +209,12 @@ class Tests(unittest.TestCase):
                     self.assertIn("(1 run with parallel batches)", log)
                     self.assertIn(f"{3 if name == 'split' else 1} of 8 threads fit", log)
                 self.assertEqual(case.dump(name), truth)
-            for f in ("unclustered.bin", "clustered.bin"):
-                a = (case.dir / "one" / f).read_bytes()
-                for name in ("many", "split", "tight"):
-                    self.assertEqual(a, (case.dir / name / f).read_bytes())
+            # Compare CSV content and order. HDF5 file metadata may vary by run.
+            case.dump("one")
+            expected = (case.dir / "dump.csv").read_bytes()
+            for name in ("many", "split", "tight"):
+                case.dump(name)
+                self.assertEqual(expected, (case.dir / "dump.csv").read_bytes())
 
     def test_ties_are_random_and_reproducible(self):
         edges, label = [], {}
@@ -255,6 +257,22 @@ class Tests(unittest.TestCase):
                 case.net.write_text(f"source,target\n{invalid},1\n")
                 self.assertIn("integer", case.dist("bad", "--threads", 1, ok=False).stderr)
 
+    def test_empty_and_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Case(tmp, [], {})
+            case.net.write_bytes(b"")
+            case.clu.write_bytes(b"")
+            case.dist("stats", "--threads", 1)
+            self.assertEqual(case.dump(), {})
+            self.assertEqual(case.assign("overlap", 2), set())
+            cache = case.dir / "stats/statistics.h5"
+            self.assertEqual(json.loads((cache.parent / "meta.json").read_text())["edgelist_hash"],
+                             "2d06800538d394c2")  # XXH3-64 of the empty input
+            cache.write_bytes(b"truncated")
+            self.assertGreater(case.dist("stats", "--threads", 1, ok=False).returncode, 0)
+            case.dist("stats", "--force", "--threads", 1)
+            self.assertEqual(case.dump(), {})
+
     def test_reuse_and_errors(self):
         edges, label = random_case(random.Random(3), 60, 3, .3, .05, .6)
         with tempfile.TemporaryDirectory() as tmp:
@@ -263,9 +281,13 @@ class Tests(unittest.TestCase):
             p = run("assign", "--stats-dir", case.dir / "stats", "--mode", "overlap", "--B", 2,
                     "--output", case.dir / "o", ok=False)
             self.assertIn("--scope clustered", p.stderr)
-            stamp = (case.dir / "stats/unclustered.bin").stat().st_mtime_ns
             self.assertIn("reusing", case.dist().stderr)
-            self.assertEqual(stamp, (case.dir / "stats/unclustered.bin").stat().st_mtime_ns)
+            stamp = (case.dir / "stats/statistics.h5").stat().st_mtime_ns
+            self.assertIn("reusing", case.dist().stderr)
+            self.assertEqual(stamp, (case.dir / "stats/statistics.h5").stat().st_mtime_ns)
+            self.assertEqual(case.dump(), brute_distances(edges, label))
+            # Replacing one scope keeps the other one for unchanged inputs.
+            case.dist("stats", "--scope", "clustered", "--force")
             self.assertEqual(case.dump(), brute_distances(edges, label))
             # Different inputs must not silently reuse the old distances.
             case.net.write_text(case.net.read_text() + "1,2\n")

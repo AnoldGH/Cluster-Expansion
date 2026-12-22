@@ -35,7 +35,7 @@ for the CLI. Both call the same distance and selection functions.
 - For a new output format, use `Result` or change `assign_command.cpp`.
   The CLI streams the merged rows to avoid allocating a second full clustering.
 - For cache changes, start with `dist_command.cpp` for reuse and `store.cpp`
-  for the binary format. A change in path or eligibility semantics also needs
+  for the [HDF5 schema](cache.md). A change in path or eligibility semantics also needs
   cache invalidation, even if the array layout stays the same.
 
 ## How stage 1 works
