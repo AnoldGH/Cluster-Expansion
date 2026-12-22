@@ -15,7 +15,7 @@ ScopeSet scopes(Candidates c) {
 }
 
 // Build user-facing results
-Result original_ids(const NodeTable& nodes, const Selection& selection) {
+Result build_result(const NodeTable& nodes, const Selection& selection) {
     Result result;
     result.ties = selection.tied;
     for_each_membership(nodes, selection, [&](Id node, Id cluster) {
@@ -64,7 +64,7 @@ Distances Distances::load(const std::string& dir, Candidates candidates) {
 
 Result Distances::disjoint(double threshold, const std::string& stat, std::uint64_t seed) const {
     const auto& pairs = data_->require(Scope::Unclustered);
-    return original_ids(data_->nodes,
+    return build_result(data_->nodes,
                         select_disjoint(data_->nodes, pairs, Statistic(stat), threshold, seed));
 }
 
@@ -74,7 +74,7 @@ Result Distances::overlap(double threshold, const std::string& stat, Candidates 
     for (Scope scope : ALL_SCOPES)
         if (scopes(candidates).has(scope))
             append_overlap(result, data_->require(scope), summarize, threshold);
-    return original_ids(data_->nodes, result);
+    return build_result(data_->nodes, result);
 }
 
 void Distances::for_each_distance(const std::string& stat,
