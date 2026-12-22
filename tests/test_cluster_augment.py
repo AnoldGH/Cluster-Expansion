@@ -7,6 +7,7 @@ reference that everything else relies on.
 Run `make test`. To test another binary, set the environment variable CLUSTER_AUGMENT.
 """
 import csv
+import json
 import os
 import random
 import statistics
@@ -227,6 +228,32 @@ class Tests(unittest.TestCase):
             self.assertEqual(one, case.assign("disjoint", 2, "--seed", 5))
             self.assertNotEqual(one, case.assign("disjoint", 2, "--seed", 6))
             self.assertTrue(400 < sum(c for v, c in one if v >= 100) < 600)
+
+    def test_cli_and_ids(self):
+        self.assertIn("--scope", run("dist", "--help").stdout)
+        self.assertIn("--additions", run("--help-all").stdout)
+        lo, hi = -(2**63), 2**63 - 1
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Case(tmp, [(lo, hi), (hi, 0)], {lo: hi, hi: hi})
+            case.net = case.net.rename(case.dir / 'edges"\t.csv')
+            case.dist("nested/stats", "--threads", "02")
+            stats = case.dir / "nested/stats"
+            meta = json.loads((stats / "meta.json").read_text())
+            self.assertEqual(meta["edgelist"], str(case.net))
+            self.assertRegex(meta["edgelist_hash"], r"^[0-9a-f]{16}$")
+            self.assertEqual(case.dump("nested/stats"), {(0, hi): [1, 2]})
+            args = ["assign", "--stats-dir", stats, "--output", case.dir / "out",
+                    "--mode", "disjoint"]
+            run(*args, "--B", "inf", "--seed", "08")
+            self.assertEqual(len(rows(case.dir / "out")), 3)
+            for extra in [[], ["--B", "nan"], ["--B", 2, "--seed", -1],
+                          ["--B", 2, "--candidates", "all"], ["--B", 2, "--unknown"]]:
+                self.assertGreater(run(*args, *extra, ok=False).returncode, 0)
+            for flag, value in [("--scope", "bad"), ("--threads", 0), ("--mem-gb", 0)]:
+                self.assertGreater(case.dist("bad", flag, value, ok=False).returncode, 0)
+            for invalid in [lo - 1, hi + 1]:
+                case.net.write_text(f"source,target\n{invalid},1\n")
+                self.assertIn("integer", case.dist("bad", "--threads", 1, ok=False).stderr)
 
     def test_reuse_and_errors(self):
         edges, label = random_case(random.Random(3), 60, 3, .3, .05, .6)

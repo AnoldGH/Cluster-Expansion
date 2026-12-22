@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <filesystem>
 
 namespace {
 
@@ -36,7 +37,8 @@ struct Writer {
     ~Writer() {
         if (f) {
             fclose(f);
-            unlink(tmp.c_str());
+            std::error_code ignored;
+            std::filesystem::remove(tmp, ignored);
         }
     }
     // Writes n bytes starting at p.
@@ -54,8 +56,11 @@ struct Writer {
     void commit() {
         int rc = fclose(f);
         f = nullptr;
-        if (rc != 0 || rename(tmp.c_str(), path.c_str()) != 0) {
-            unlink(tmp.c_str());
+        std::error_code error;
+        if (rc == 0) std::filesystem::rename(tmp, path, error);
+        if (rc != 0 || error) {
+            std::error_code ignored;
+            std::filesystem::remove(tmp, ignored);
             throw Error("cannot finish writing " + path);
         }
     }
@@ -97,14 +102,13 @@ struct Reader {
 
 }  // namespace
 
-std::string nodes_path(const std::string& dir) { return dir + "/nodes.bin"; }
+std::string nodes_path(const std::string& dir) { return (std::filesystem::path(dir) / "nodes.bin").string(); }
 std::string pairs_path(const std::string& dir, Scope scope) {
-    return dir + "/" + scope_name(scope) + ".bin";
+    return (std::filesystem::path(dir) / (scope_name(scope) + ".bin")).string();
 }
-bool file_exists(const std::string& path) { return access(path.c_str(), F_OK) == 0; }
 
 bool peek_hashes(const std::string& path, u64& graph_hash, u64& clustering_hash) {
-    if (!file_exists(path)) return false;
+    if (!std::filesystem::exists(path)) return false;
     Reader file(path);
     graph_hash = file.header.graph_hash;
     clustering_hash = file.header.clustering_hash;
@@ -121,7 +125,7 @@ void save_nodes(const std::string& dir, const NodeTable& nodes) {
 }
 
 NodeTable load_nodes(const std::string& dir) {
-    if (!file_exists(nodes_path(dir)))
+    if (!std::filesystem::exists(nodes_path(dir)))
         throw Error("no statistics in " + dir + "; run 'cluster_augment dist' first");
     Reader file(nodes_path(dir));
     NodeTable nodes;
@@ -147,7 +151,7 @@ void save_pairs(const std::string& dir, Scope scope, const NodeTable& nodes,
 
 PairStats load_pairs(const std::string& dir, Scope scope, const NodeTable& nodes) {
     const std::string path = pairs_path(dir, scope);
-    if (!file_exists(path))
+    if (!std::filesystem::exists(path))
         throw Error("distances for " + scope_name(scope) + " nodes are missing from " + dir +
                     "; run 'cluster_augment dist' with --scope " + scope_name(scope) + " or all");
     Reader file(path);

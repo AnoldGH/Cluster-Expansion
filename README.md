@@ -17,7 +17,12 @@ make test       # compares against a direct Python implementation of the definit
 
 Inputs are CSV/TSV with integer ids: `source,target` and `node_id,cluster_id`. A header is
 optional. Output is `node_id,cluster_id`; in overlap mode a node may have several rows.
-Run with `--help` for all options.
+Use `--help-all` for every option or `assign --help` for one command.
+IDs may span the full signed 64-bit range. Missing parent directories for
+`--stats-dir` are created automatically by `dist`.
+
+The [third-party headers](third_party/README.md) are included for offline builds.
+No separate CLI or JSON library installation is needed.
 
 ## Choose candidates
 

@@ -20,8 +20,6 @@
 std::string nodes_path(const std::string& dir);
 std::string pairs_path(const std::string& dir, Scope scope);
 
-bool file_exists(const std::string& path);
-
 // Saving replaces an existing file, and only once the new one is complete. Loading throws if
 // the file is missing or damaged.
 void save_nodes(const std::string& dir, const NodeTable& nodes);

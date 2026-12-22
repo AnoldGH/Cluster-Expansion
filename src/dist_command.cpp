@@ -2,42 +2,44 @@
 #include "dist_command.hpp"
 
 #include <omp.h>
-#include <sys/stat.h>
+#include <json.hpp>
 
-#include <cerrno>
 #include <cstdio>
-#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
 
 #include "distance.hpp"
 #include "store.hpp"
 
 namespace {
 
-// Escapes quotes and backslashes, so that a file path can be put in a JSON string.
-std::string json_escape(const std::string& s) {
-    std::string out;
-    for (char ch : s) {
-        if (ch == '"' || ch == '\\') out += '\\';
-        out += ch;
-    }
-    return out;
+namespace fs = std::filesystem;
+
+std::string hex_hash(u64 hash) {
+    std::ostringstream out;
+    out << std::hex << std::setw(16) << std::setfill('0') << hash;
+    return out.str();
 }
 
-// Writes meta.json, which tells people what a statistics directory was computed from. The
-// program never reads it; it checks the hashes stored in the .bin files instead.
+// Cache validation uses the binary headers. The JSON is for inspection.
 void write_meta(const DistOptions& o, const NodeTable& nodes, const Graph& graph) {
-    const std::string path = o.stats_dir + "/meta.json";
-    FILE* f = fopen(path.c_str(), "w");
-    if (!f) throw Error("cannot write " + path);
-    fprintf(f,
-            "{\n  \"edgelist\": \"%s\",\n  \"clustering\": \"%s\",\n"
-            "  \"edgelist_hash\": \"%016lx\",\n  \"clustering_hash\": \"%016lx\",\n"
-            "  \"nodes\": %zu,\n  \"edges\": %zu,\n  \"clusters\": %zu,\n"
-            "  \"distance\": \"unweighted shortest path inside C + {x}\"\n}\n",
-            json_escape(o.edgelist).c_str(), json_escape(o.clustering).c_str(), nodes.graph_hash,
-            nodes.clustering_hash, nodes.node_id.size(), graph.adj.size() / 2,
-            nodes.cluster_id.size());
-    if (fclose(f) != 0) throw Error("cannot write " + path);
+    const nlohmann::json metadata = {
+        {"edgelist", o.edgelist},
+        {"clustering", o.clustering},
+        {"edgelist_hash", hex_hash(nodes.graph_hash)},
+        {"clustering_hash", hex_hash(nodes.clustering_hash)},
+        {"nodes", nodes.node_id.size()},
+        {"edges", graph.adj.size() / 2},
+        {"clusters", nodes.cluster_id.size()},
+        {"distance", "unweighted shortest path inside C + {x}"}
+    };
+    const auto path = fs::path(o.stats_dir) / "meta.json";
+    std::ofstream out(path);
+    out << metadata.dump(2) << '\n';
+    out.close();
+    if (!out) throw Error("cannot write " + path.string());
 }
 
 // Decides which scopes still have to be computed, given what the statistics directory
@@ -52,8 +54,7 @@ void write_meta(const DistOptions& o, const NodeTable& nodes, const Graph& graph
 //
 // "Everything" means the scopes requested with --scope.
 ScopeSet plan_reuse(const DistOptions& o, const NodeTable& nodes) {
-    if (mkdir(o.stats_dir.c_str(), 0777) != 0 && errno != EEXIST)
-        throw Error("cannot create " + o.stats_dir + ": " + strerror(errno));
+    fs::create_directories(o.stats_dir);
 
     ScopeSet todo = o.scopes;
     u64 graph_hash, clustering_hash;
@@ -66,13 +67,13 @@ ScopeSet plan_reuse(const DistOptions& o, const NodeTable& nodes) {
             throw Error(o.stats_dir +
                         " holds distances for a different network or clustering; use another "
                         "--stats-dir, or --force to replace them");
-        for (Scope s : ALL_SCOPES) remove(pairs_path(o.stats_dir, s).c_str());
+        for (Scope s : ALL_SCOPES) fs::remove(pairs_path(o.stats_dir, s));
         return todo;
     }
     if (o.force) return todo;
     for (Scope s : ALL_SCOPES) {
         const std::string path = pairs_path(o.stats_dir, s);
-        if (!todo.has(s) || !file_exists(path)) continue;
+        if (!todo.has(s) || !fs::exists(path)) continue;
         fprintf(stderr, "%s already computed, reusing\n", path.c_str());
         todo.remove(s);
     }

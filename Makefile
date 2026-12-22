@@ -11,13 +11,13 @@ cluster_augment: $(OBJECTS)
 
 build/%.o: src/%.cpp Makefile
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $(FLAGS) -MMD -MP -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(FLAGS) -Ithird_party -MMD -MP -c -o $@ $<
 
 -include $(OBJECTS:.o=.d)
 
 # Test methods are independent; run them side by side.
 TESTS = definition_0 definition_1 definition_2 definition_3 \
-        large_cluster_many_batches ties_are_random_and_reproducible reuse_and_errors
+        large_cluster_many_batches ties_are_random_and_reproducible reuse_and_errors cli_and_ids
 test: cluster_augment test-api
 	@printf '%s\n' $(TESTS) | xargs -P 7 -I{} python3 tests/test_cluster_augment.py Tests.test_{}
 

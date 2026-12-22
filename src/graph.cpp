@@ -55,7 +55,8 @@ IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& m
 
     // Step 2: a table over the whole range of ids is the fastest, but wastes memory if the
     // range is mostly gaps. In that case, sort the ids instead.
-    if (span <= 8 * (edges.size() + membership.size()) + 1000000) {
+    // A span covering every signed 64-bit value wraps to zero. Use sorted IDs then.
+    if (span != 0 && span <= 8 * (edges.size() + membership.size()) + 1000000) {
         map.lowest = lo;
         std::vector<u32>& table = map.table;
         // First mark the ids that occur with 1, then replace each mark by the next number.

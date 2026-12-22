@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstring>
 
 namespace {
@@ -95,19 +96,10 @@ u64 fingerprint(const char* data, size_t size) {
 bool is_sep(char c) { return c == ',' || c == '\t' || c == ' ' || c == ';'; }
 
 // Reads one integer at `pos`, stores it in `out`, and moves `pos` past it.
-// Returns false if there is no integer, or if it has more than 18 digits (which might not
-// fit in 64 bits).
 bool parse_int(const char*& pos, const char* end, i64& out) {
-    bool negative = false;
-    if (pos < end && *pos == '-') {
-        negative = true;
-        pos++;
-    }
-    const char* first_digit = pos;
-    u64 value = 0;
-    while (pos < end && *pos >= '0' && *pos <= '9') value = value * 10 + u64(*pos++ - '0');
-    if (pos == first_digit || pos - first_digit > 18) return false;
-    out = negative ? -i64(value) : i64(value);
+    const auto parsed = std::from_chars(pos, end, out);
+    if (parsed.ec != std::errc{}) return false;
+    pos = parsed.ptr;
     return true;
 }
 
