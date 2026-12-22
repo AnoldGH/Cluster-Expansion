@@ -7,6 +7,7 @@ namespace {
 // Tuning: pull when the frontier has more than 1/PULL_FRACTION of the edges.
 constexpr u64 PULL_FRACTION = 4;
 
+// W * 64 bits; bit k belongs to the k-th attachment set of the batch.
 template <int W>
 struct Bits {
     u64 w[W];
@@ -17,12 +18,23 @@ struct Bits {
     }
 };
 
-// Counts, for each bit position, how many added vectors have it set. Additions go into
-// bit-sliced counters that are flushed every 255 additions, which avoids iterating over
-// individual bits.
+// Counts, for each bit position, how many added vectors have it set, without looping over
+// individual bits on every addition.
+//
+// Each position has an 8-bit counter stored "sideways": plane[p] holds bit p of all
+// counters, so one add() is a binary addition with carries, done for all positions at once.
+// Example with 3 positions, adding 101, 100 and 110:
+//
+//                   after 101   after 100   after 110
+//     plane[0]         101         001         111       ones
+//     plane[1]         000         100         100       twos
+//
+// Reading columns: position counts are 1+2 = 3, 1 and 1. The counters hold at most 255, so
+// they are moved into `total` after that many additions.
 template <int W>
 struct ColumnCounter {
     static constexpr int PLANES = 8;
+    static constexpr int CAPACITY = (1 << PLANES) - 1;
     Bits<W> plane[PLANES];
     int pending = 0;
     std::vector<u32> total = std::vector<u32>(W * 64, 0);
@@ -35,8 +47,9 @@ struct ColumnCounter {
                 plane[p].w[i] ^= carry.w[i];
                 carry.w[i] = t;
             }
-        if (++pending == 255) flush();
+        if (++pending == CAPACITY) flush();
     }
+    // Must be called before reading `total`.
     void flush() {
         if (!pending) return;
         for (int p = 0; p < PLANES; p++)
@@ -48,6 +61,12 @@ struct ColumnCounter {
     }
 };
 
+// At the start of every round:
+//   cur[v]   sets that reached v in the previous round, and nothing else
+//   seen[v]  sets that have reached v so far, including cur[v]
+//   next[v]  zero for all v
+// A step fills `next` with the bits that are newly reached (so disjoint from `seen`) and
+// lists the affected members in `touched`.
 template <int W>
 struct BfsState {
     std::vector<Bits<W>> seen, cur, next;
@@ -58,7 +77,8 @@ struct BfsState {
     explicit BfsState(u32 n) : seen(n, Bits<W>{}), cur(n, Bits<W>{}), next(n, Bits<W>{}) {}
 };
 
-// Pull: each unfinished member gathers from its neighbours.
+// Pull: each unfinished member gathers from its neighbours, stopping as soon as it has
+// everything it lacks. Cheaper than pushing when the frontier is large.
 template <int W>
 void pull_step(const Subgraph& g, BfsState<W>& s) {
     const u32 n = g.n();
@@ -83,7 +103,8 @@ void pull_step(const Subgraph& g, BfsState<W>& s) {
     }
 }
 
-// Push: frontier members scatter to their neighbours.
+// Push: frontier members scatter to their neighbours. Cheaper when the frontier is small.
+// Finds the same bits as pull_step.
 template <int W>
 void push_step(const Subgraph& g, BfsState<W>& s) {
     for (u32 v : s.frontier) {
@@ -131,6 +152,7 @@ void bfs_batch(const Subgraph& g, const AttachmentSet* sources, u32 count, Hist*
         else
             push_step(g, s);
 
+        // Clearing cur here makes it the all-zero `next` of the following round.
         for (u32 v : s.frontier) s.cur[v] = Bits<W>{};
         ColumnCounter<W> counter;
         for (u32 u : s.touched) {
@@ -156,6 +178,7 @@ void bfs_batch(const Subgraph& g, const AttachmentSet* sources, u32 count, Hist*
 
 }  // namespace
 
+// Smaller batches use narrower vectors.
 void batched_bfs(const Subgraph& g, const AttachmentSet* s, u32 count, Hist* out) {
     if (count <= 64)
         bfs_batch<1>(g, s, count, out);
@@ -165,4 +188,5 @@ void batched_bfs(const Subgraph& g, const AttachmentSet* s, u32 count, Hist* out
         bfs_batch<8>(g, s, count, out);
 }
 
+// Three vectors (seen, cur, next) of BATCH_SIZE bits per member.
 double bfs_state_bytes(u64 n) { return 3.0 * (BATCH_SIZE / 8) * double(n); }

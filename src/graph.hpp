@@ -21,9 +21,11 @@ struct NodeTable {
 };
 
 struct Graph {
-    std::vector<u64> off;
+    std::vector<u64> off;  // neighbours of v are adj[off[v] .. off[v+1])
     std::vector<u32> adj;  // simple, undirected, sorted
 };
 
+// Throws if a node is in more than one cluster. Clustered nodes without edges are kept.
+// Consumes `edges` to limit peak memory.
 void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, NodeTable& nodes,
            Graph& graph);

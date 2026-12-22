@@ -1,3 +1,4 @@
+// Builds the internal network and clustering from the parsed input rows.
 #include "graph.hpp"
 
 #include <omp.h>
@@ -20,6 +21,7 @@ struct IdMap {
     }
 };
 
+// Fills `ids` with the distinct node ids in increasing order. The map refers to `ids`.
 IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& membership,
                   std::vector<i64>& ids) {
     IdMap map;
@@ -36,6 +38,7 @@ IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& m
         hi = std::max(hi, m.a);
     }
     const u64 span = u64(hi) - u64(lo) + 1;
+    // A table over the whole id range is faster, if the range is not mostly gaps.
     if (span <= 8 * (edges.size() + membership.size()) + 1000000) {
         map.lo = lo;
         std::vector<u32>& t = map.table;
@@ -66,6 +69,7 @@ IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& m
     return map;
 }
 
+// Fills the cluster part of `nodes`; node_id must already be set.
 void build_clustering(const std::vector<IdPair>& membership, const IdMap& map, NodeTable& nodes) {
     for (auto& m : membership) nodes.cluster_id.push_back(m.b);
     std::sort(nodes.cluster_id.begin(), nodes.cluster_id.end());

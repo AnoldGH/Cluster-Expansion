@@ -6,6 +6,7 @@
 
 #include "parallel_sort.hpp"
 
+// Counting sort of the nodes by cluster; members stay in increasing node order.
 ClusterIndex make_cluster_index(const Graph& graph, const NodeTable& nodes, ScopeSet scopes) {
     const u32 n = u32(nodes.node_id.size()), k = u32(nodes.cluster_id.size());
     ClusterIndex index{graph, {}, {}, {}, {}, scopes};
@@ -33,6 +34,7 @@ namespace {
 
 constexpr double PROGRESS_SECONDS = 10;
 
+// G[C] and the edges leaving C towards wanted candidates.
 struct ExtractedCluster {
     Subgraph subgraph;
     std::vector<u64> boundary;  // (candidate << 32) | local member, one per crossing edge
@@ -58,6 +60,7 @@ ExtractedCluster extract_cluster(const ClusterIndex& index, u32 c) {
     return out;
 }
 
+// Candidates grouped by attachment set.
 struct CandidateGroups {
     std::vector<u32> node;                // candidates, increasing
     std::vector<u32> group;               // index into distinct, for each candidate
@@ -69,6 +72,7 @@ struct CandidateGroups {
     CandidateGroups(const CandidateGroups&) = delete;
 };
 
+// Expects at least one boundary edge, and frees `boundary` when done with it.
 CandidateGroups group_by_attachment(std::vector<u64>&& boundary, int threads) {
     CandidateGroups out;
     par_sort(boundary.begin(), boundary.end(), threads);
@@ -111,6 +115,7 @@ CandidateGroups group_by_attachment(std::vector<u64>&& boundary, int threads) {
     return out;
 }
 
+// One histogram per attachment set, BATCH_SIZE sets at a time. Neighbouring sets share a batch.
 std::vector<Hist> run_batches(const Subgraph& subgraph, const std::vector<AttachmentSet>& sets,
                               int threads) {
     std::vector<Hist> hists(sets.size());

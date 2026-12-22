@@ -1,3 +1,5 @@
+// Binary files in the statistics directory. Each is a Header followed by arrays, and each
+// array is its length (u64) followed by its elements in native byte order.
 #include "store.hpp"
 
 #include <sys/stat.h>
@@ -49,6 +51,7 @@ struct Writer {
     }
 };
 
+// Checks sizes against the file length before allocating, so damaged files give an error.
 struct Reader {
     std::string path;
     FILE* f;

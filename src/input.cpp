@@ -1,3 +1,4 @@
+// Parses large text files in parallel by cutting them into chunks at line ends.
 #include "input.hpp"
 
 #include <fcntl.h>
@@ -41,6 +42,7 @@ struct MappedFile {
     MappedFile& operator=(const MappedFile&) = delete;
 };
 
+// Bijective mixing of 64 bits, so that similar inputs give unrelated outputs.
 u64 scramble(u64 x) {
     x ^= x >> 30;
     x *= 0xbf58476d1ce4e5b9ULL;
@@ -49,6 +51,7 @@ u64 scramble(u64 x) {
     return x ^ (x >> 31);
 }
 
+// Changing any of these hash functions invalidates existing statistics directories.
 u64 hash_block(const char* p, size_t len) {
     u64 h = 0x9e3779b97f4a7c15ULL;
     for (; len >= 8; p += 8, len -= 8) {
@@ -78,6 +81,7 @@ u64 fingerprint(const char* p, size_t n) {
 
 bool is_sep(char c) { return c == ',' || c == '\t' || c == ' ' || c == ';'; }
 
+// Reads an integer of at most 18 digits at p and moves p past it.
 bool parse_int(const char*& p, const char* e, i64& out) {
     bool neg = false;
     if (p < e && *p == '-') {
@@ -92,6 +96,7 @@ bool parse_int(const char*& p, const char* e, i64& out) {
     return true;
 }
 
+// Reads the first two integers of the line [p, e).
 // Returns 1 for a parsed pair, 0 for a line to skip, -1 for a malformed line.
 int parse_line(const char* p, const char* e, IdPair& out) {
     while (e > p && (e[-1] == '\r' || e[-1] == ' ')) e--;

@@ -1,3 +1,4 @@
+// Command line: parses and checks options, then calls a subcommand.
 #include <cmath>
 #include <cstdio>
 #include <map>

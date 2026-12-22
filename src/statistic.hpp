@@ -9,6 +9,7 @@
 
 constexpr double INF = std::numeric_limits<double>::infinity();
 
+// The --stat option: median, mean, max or q<fraction>.
 struct Statistic {
     enum Kind { MEDIAN, MEAN, MAX, QUANTILE } kind;
     double q = 0;
@@ -29,6 +30,8 @@ struct Statistic {
             throw Error("unknown statistic '" + name + "' (median, mean, max, or q<fraction>)");
     }
 
+    // Unreachable members make the mean and the maximum infinite; the median and quantiles
+    // are infinite only if the member they select is unreachable.
     // h[0] counts unreachable members (distance infinity), h[d] members at distance d.
     double operator()(const u32* h, size_t len) const {
         u64 size = 0, sum = 0;

@@ -4,6 +4,9 @@
 // starts with an edge into S, so d(x, c) = 1 + d_C(S, c): one BFS in G[C] started from
 // all of S. Candidates with equal S share one BFS, and up to 512 distinct attachment
 // sets are traversed together, one bit each.
+//
+// This file plans and saves the work. See cluster_distances.cpp for one cluster and bfs.cpp
+// for the search.
 #include "dist.hpp"
 
 #include <omp.h>
@@ -25,7 +28,8 @@ namespace {
 constexpr double MIN_BIG_COST = 1e6;
 constexpr double BIG_SHARE = 4;
 
-// Extracts the pairs of one scope from the per-cluster results.
+// Extracts the pairs of one scope from the per-cluster results. Only histograms used by
+// that scope are kept, renumbered in order of first use.
 PairStats collect(const ClusterIndex& index, const std::vector<ClusterResult>& results,
                   Scope scope) {
     PairStats s;
@@ -137,8 +141,10 @@ struct Schedule {
     std::vector<u32> small;  // one per thread, most expensive first
 };
 
-// Clusters that would dominate a thread, or whose BFS state is large, run one at a
-// time with their batches in parallel. The rest run one per thread, largest first.
+// Running one cluster per thread is the most efficient, but fails for very large clusters:
+// one of them can keep a single thread busy long after the others finish, and each thread's
+// BFS state is proportional to the cluster size. Those run one at a time with their batches
+// in parallel instead.
 Schedule make_schedule(const ClusterIndex& index, int threads, double memory_budget) {
     const std::vector<double> cost = estimate_costs(index);
     const double total = std::accumulate(cost.begin(), cost.end(), 0.0);
@@ -156,6 +162,7 @@ Schedule make_schedule(const ClusterIndex& index, int threads, double memory_bud
     return out;
 }
 
+// Results by cluster. Big clusters use as many threads as fit in `mem_gb`.
 std::vector<ClusterResult> compute_all(const ClusterIndex& index, const NodeTable& nodes,
                                        int threads, double mem_gb) {
     const double budget = mem_gb * 1e9;

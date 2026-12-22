@@ -16,10 +16,12 @@ u64 splitmix64(u64 x) {
     return x ^ (x >> 31);
 }
 
+// Changing this changes which cluster wins a tie for a given seed.
 u64 tie_break_hash(u64 seed, i64 node_id, i64 cluster_id) {
     return splitmix64(splitmix64(splitmix64(seed) ^ u64(node_id)) ^ u64(cluster_id));
 }
 
+// A text file being written; done() reports errors such as a full disk.
 struct Output {
     std::string path;
     FILE* f;
@@ -37,6 +39,7 @@ struct Output {
     }
 };
 
+// A new membership: internal node and cluster indices.
 struct Addition {
     u32 node, cluster;
     double dist;
@@ -50,6 +53,7 @@ void for_each_pair(const PairStats& s, F f) {
             f(s.node[i], c, s.hist_index[i]);
 }
 
+// The chosen statistic of every stored histogram.
 std::vector<double> summarize(const PairStats& s, const Statistic& stat) {
     std::vector<double> value(s.hist_off.size() - 1);
     for (size_t h = 0; h < value.size(); h++)

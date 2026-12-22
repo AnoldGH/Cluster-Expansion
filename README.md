@@ -49,3 +49,17 @@ A path from x into C starts with an edge to some member of S = N(x) & C, so
 the same S share a search, and up to 512 distinct sets are searched together using one bit each.
 Only the clusters being processed have working state in memory; no node-to-node matrix is kept.
 Clusters run in parallel, and very large ones are split into parallel batches instead.
+
+## Code layout
+
+| File in `src/` | Contents |
+|---|---|
+| `main.cpp` | command line |
+| `dist.cpp` | stage 1: what to compute, in which order, and saving it |
+| `cluster_distances.cpp` | stage 1 for one cluster: candidates, attachment sets, batches |
+| `bfs.cpp` | the batched search inside a cluster (speed-critical) |
+| `assign.cpp` | stage 2: choosing and writing memberships, `dump` |
+| `statistic.hpp` | median, mean, max and quantiles of a histogram |
+| `store.cpp` | reading and writing the statistics directory |
+| `input.cpp`, `graph.cpp` | parsing text files; building the network and clustering |
+| `types.hpp`, `scope.hpp`, `parallel_sort.hpp` | small shared definitions |
