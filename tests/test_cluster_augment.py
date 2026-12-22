@@ -1,0 +1,220 @@
+"""Compares cluster_augment with a direct implementation of the definitions."""
+import csv
+import os
+import random
+import statistics
+import subprocess
+import tempfile
+import unittest
+from collections import defaultdict, deque
+from pathlib import Path
+
+BIN = Path(os.environ.get("CLUSTER_AUGMENT") or
+           Path(__file__).resolve().parent.parent / "cluster_augment")
+INF = float("inf")
+
+
+def run(*args, ok=True):
+    p = subprocess.run([str(BIN), *map(str, args)], capture_output=True, text=True)
+    if ok and p.returncode:
+        raise AssertionError(p.stderr)
+    return p
+
+
+def rows(path):
+    with open(path) as f:
+        return [tuple(r) for r in list(csv.reader(f))[1:]]
+
+
+def brute_distances(edges, clustering):
+    """{(x, C): sorted distances from x to all members, BFS inside C + {x}}"""
+    adj = defaultdict(set)
+    for a, b in edges:
+        if a != b:
+            adj[a].add(b)
+            adj[b].add(a)
+    members = defaultdict(set)
+    for v, c in clustering.items():
+        members[c].add(v)
+    out = {}
+    for c, mem in members.items():
+        if len(mem) < 2:
+            continue
+        for x in {u for v in mem for u in adj[v]} - mem:
+            allowed, dist, queue = mem | {x}, {x: 0}, deque([x])
+            while queue:
+                v = queue.popleft()
+                for u in adj[v] & allowed:
+                    if u not in dist:
+                        dist[u] = dist[v] + 1
+                        queue.append(u)
+            out[x, c] = sorted(dist.get(v, INF) for v in mem)
+    return out
+
+
+def random_case(rng, n, k, p_in, p_out, coverage):
+    ids = rng.sample(range(-50, 10**rng.choice([4, 12])), n)
+    label = {v: rng.randrange(k) * 7 - 3 for v in ids if rng.random() < coverage}
+    edges = []
+    for i, a in enumerate(ids):
+        for b in ids[:i]:
+            same = a in label and label[a] == label.get(b)
+            if rng.random() < (p_in if same else p_out):
+                edges.append(rng.choice([(a, b), (b, a)]))
+    edges += rng.choices(edges, k=5) + [(ids[0], ids[0])] if edges else []
+    rng.shuffle(edges)
+    return edges, label
+
+
+class Case:
+    def __init__(self, tmp, edges, clustering):
+        self.dir = Path(tmp)
+        self.net, self.clu = self.dir / "net.csv", self.dir / "clu.csv"
+        self.net.write_text("source,target\n" + "".join(f"{a},{b}\n" for a, b in edges))
+        self.clu.write_text(
+            "node_id,cluster_id\n" + "".join(f"{v},{c}\n" for v, c in clustering.items()))
+
+    def dist(self, name="stats", *extra, ok=True):
+        return run("dist", "--edgelist", self.net, "--clustering", self.clu,
+                   "--stats-dir", self.dir / name, *extra, ok=ok)
+
+    def dump(self, name="stats"):
+        run("dump", "--stats-dir", self.dir / name, "--output", self.dir / "dump.csv")
+        got = {}
+        for x, c, unreachable, hist in rows(self.dir / "dump.csv"):
+            d = [i for i, h in enumerate(hist.split(), 1) for _ in range(int(h))]
+            assert (int(x), int(c)) not in got
+            got[int(x), int(c)] = d + [INF] * int(unreachable)
+        return got
+
+    def assign(self, mode, B, *extra):
+        out = self.dir / "out.csv"
+        run("assign", "--stats-dir", self.dir / "stats", "--mode", mode, "--B", B,
+            "--output", out, *extra)
+        r = [(int(v), int(c)) for v, c in rows(out)]
+        assert len(r) == len(set(r))
+        return set(r)
+
+
+STATS = {"median": statistics.median, "mean": statistics.mean, "max": max,
+         "q0.25": lambda d: d[-(-len(d) // 4) - 1]}
+
+
+class Tests(unittest.TestCase):
+    def check_against_definition(self, shard):
+        shapes = [(40, 4, .3, .05, .7), (80, 3, .08, .03, .6), (60, 25, .5, .05, .6),
+                  (150, 3, .04, .02, .5), (30, 1, .1, .1, .5)]
+        for i in range(shard, 60, 4):
+            rng = random.Random(i)
+            edges, label = random_case(rng, *shapes[i % len(shapes)])
+            truth = brute_distances(edges, label)
+            size = defaultdict(int)
+            for c in label.values():
+                size[c] += 1
+            original = set(label.items())
+            core = {v for v, c in label.items() if size[c] > 1}
+            with self.subTest(i=i), tempfile.TemporaryDirectory() as tmp:
+                case = Case(tmp, edges, label)
+                case.dist("stats", "--threads", 1 + i % 4)
+                self.assertEqual(case.dump(), truth)
+                for name, f in STATS.items():
+                    value = {k: float(f(d)) for k, d in truth.items()}
+                    best = defaultdict(lambda: INF)
+                    for (x, _), d in value.items():
+                        best[x] = min(best[x], d)
+                    previous = set()
+                    for B in (0.99, 1, 1.5, 2, 2.6, 4, 1000):
+                        over = {k for k, d in value.items() if d <= B}
+                        moved = {x for x, _ in over}
+                        keep = {(v, c) for v, c in original if v in core or v not in moved}
+                        self.assertEqual(case.assign("overlap", B, "--stat", name), keep | over)
+                        got = case.assign("disjoint", B, "--stat", name, "--seed", i)
+                        added = got - original
+                        self.assertEqual(len({v for v, _ in got}), len(got))
+                        self.assertEqual({x for x, _ in added},
+                                         {x for x in best if x not in core and best[x] <= B})
+                        self.assertTrue(all(value[k] == best[k[0]] for k in added))
+                        self.assertLessEqual(previous, added)
+                        previous = added
+                        if B < 1:
+                            self.assertEqual(got, original)
+
+    def test_definition_0(self):
+        self.check_against_definition(0)
+
+    def test_definition_1(self):
+        self.check_against_definition(1)
+
+    def test_definition_2(self):
+        self.check_against_definition(2)
+
+    def test_definition_3(self):
+        self.check_against_definition(3)
+
+    def test_large_cluster_many_batches(self):
+        # More than 512 distinct attachment sets, sparse enough for long distances.
+        rng = random.Random(2)
+        core = list(range(600))
+        edges = [(v, rng.randrange(max(0, v - 40), v)) for v in core[1:]]
+        edges += [(rng.choice(core), rng.choice(core)) for _ in range(60)]
+        for x in range(600, 2000):
+            edges += [(x, v) for v in rng.sample(core, rng.choice([1, 1, 2, 5]))]
+        label = {v: 0 for v in core}
+        label.update({v: 1 + v % 9 for v in range(600, 1000)})
+        truth = brute_distances(edges, label)
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Case(tmp, edges, label)
+            for name, extra in [("one", ["--threads", 1]), ("many", ["--threads", 8]),
+                                ("split", ["--threads", 8, "--mem-gb", "0.0004"]),
+                                ("tight", ["--threads", 8, "--mem-gb", "0.0002"])]:
+                log = case.dist(name, *extra).stderr
+                # The memory limits force the large cluster onto the parallel-batch path,
+                # with 3 threads and 1 thread respectively.
+                if name in ("split", "tight"):
+                    self.assertIn("(1 run with parallel batches)", log)
+                    self.assertIn(f"{3 if name == 'split' else 1} of 8 threads fit", log)
+                self.assertEqual(case.dump(name), truth)
+            for f in ("unclustered.bin", "clustered.bin"):
+                a = (case.dir / "one" / f).read_bytes()
+                for name in ("many", "split", "tight"):
+                    self.assertEqual(a, (case.dir / name / f).read_bytes())
+
+    def test_ties_are_random_and_reproducible(self):
+        edges, label = [], {}
+        for c in range(2):
+            a, b = 2 * c, 2 * c + 1
+            edges.append((a, b))
+            label[a] = label[b] = c
+            edges += [(x, a) for x in range(100, 1100)]
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Case(tmp, edges, label)
+            case.dist()
+            one = case.assign("disjoint", 2, "--seed", 5)
+            self.assertEqual(one, case.assign("disjoint", 2, "--seed", 5))
+            self.assertNotEqual(one, case.assign("disjoint", 2, "--seed", 6))
+            self.assertTrue(400 < sum(c for v, c in one if v >= 100) < 600)
+
+    def test_reuse_and_errors(self):
+        edges, label = random_case(random.Random(3), 60, 3, .3, .05, .6)
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Case(tmp, edges, label)
+            case.dist("stats", "--scope", "unclustered")
+            p = run("assign", "--stats-dir", case.dir / "stats", "--mode", "overlap", "--B", 2,
+                    "--output", case.dir / "o", ok=False)
+            self.assertIn("--scope clustered", p.stderr)
+            stamp = (case.dir / "stats/unclustered.bin").stat().st_mtime_ns
+            self.assertIn("reusing", case.dist().stderr)
+            self.assertEqual(stamp, (case.dir / "stats/unclustered.bin").stat().st_mtime_ns)
+            self.assertEqual(case.dump(), brute_distances(edges, label))
+            # Different inputs must not silently reuse the old distances.
+            case.net.write_text(case.net.read_text() + "1,2\n")
+            self.assertIn("different network", case.dist(ok=False).stderr)
+            case.dist("stats", "--force")
+            self.assertEqual(case.dump(), brute_distances(edges + [(1, 2)], label))
+            v = next(iter(label))
+            case.clu.write_text(case.clu.read_text() + f"{v},999\n")
+            self.assertIn("not disjoint", case.dist("other", ok=False).stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
