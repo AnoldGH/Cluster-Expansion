@@ -1,8 +1,8 @@
 #pragma once
 #include <functional>
-#include "graph.hpp"
-#include "pairs.hpp"
-#include "scope.hpp"
+#include "graph/graph.hpp"
+#include "distance/pair_stats.hpp"
+#include "common/scope.hpp"
 
 // Each requested scope is delivered once, even if empty. The receiver may
 // retain the table or serialize it immediately to limit peak memory.

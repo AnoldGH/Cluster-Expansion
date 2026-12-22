@@ -2,8 +2,8 @@
 #pragma once
 #include <string>
 
-#include "scope.hpp"
-#include "types.hpp"
+#include "common/scope.hpp"
+#include "common/types.hpp"
 
 // The command-line options of `assign`.
 struct AssignOptions {

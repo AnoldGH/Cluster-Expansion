@@ -1,9 +1,9 @@
-#include "distance.hpp"
+#include "distance/distance.hpp"
 #include <omp.h>
 #include <algorithm>
 #include <cstdio>
 #include <numeric>
-#include "cluster_distances.hpp"
+#include "distance/cluster_distances.hpp"
 
 namespace {
 

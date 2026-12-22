@@ -2,14 +2,14 @@
 //   collect_ids       find all nodes and number them
 //   build_clustering  number the clusters and record who is in which
 //   build_adjacency   turn the edge rows into neighbour lists
-#include "graph.hpp"
+#include "graph/graph.hpp"
 
 #include <omp.h>
 
 #include <algorithm>
 #include <string>
 
-#include "parallel_sort.hpp"
+#include "common/parallel_sort.hpp"
 
 namespace {
 

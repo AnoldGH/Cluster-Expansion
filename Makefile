@@ -19,15 +19,15 @@ HDF5_CFLAGS ?= $(shell pkg-config --cflags hdf5)
 HDF5_LIBS ?= -lhdf5_cpp $(shell pkg-config --libs hdf5)
 endif
 
-OBJECTS = $(patsubst src/%.cpp,build/%.o,$(wildcard src/*.cpp))
+OBJECTS = $(patsubst src/%.cpp,build/%.o,$(wildcard src/*.cpp src/*/*.cpp))
 
 cluster_augment: $(OBJECTS)
 	$(CXX) $(CXXFLAGS) $(FLAGS) -o $@ $^ $(HDF5_LIBS)
 
-build/store.o: FLAGS += $(HDF5_CFLAGS)
+build/io/cache.o: FLAGS += $(HDF5_CFLAGS)
 build/%.o: src/%.cpp Makefile
-	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $(FLAGS) -Ithird_party -MMD -MP -c -o $@ $<
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(FLAGS) -Iinclude -Isrc -Ithird_party -MMD -MP -c -o $@ $<
 
 -include $(OBJECTS:.o=.d)
 
@@ -35,20 +35,21 @@ build/%.o: src/%.cpp Makefile
 TESTS = definition_0 definition_1 definition_2 definition_3 \
         large_cluster_many_batches ties_are_random_and_reproducible reuse_and_errors cli_and_ids empty_and_recovery
 test: cluster_augment test-api
-	@printf '%s\n' $(TESTS) | xargs -P 7 -I{} python3 tests/test_cluster_augment.py Tests.test_{}
+	@printf '%s\n' $(TESTS) | xargs -P 7 -I{} python3 tests/integration/test_cluster_augment.py Tests.test_{}
 
 clean:
 	rm -rf cluster_augment build
 
 .PHONY: test clean
 
-LIB_OBJECTS = $(filter-out build/main.o build/%_command.o,$(OBJECTS))
+LIB_OBJECTS = $(filter-out build/cli/%,$(OBJECTS))
 
 build/libaugment.a: $(LIB_OBJECTS)
-	ar rcs $@ $^
+	ar rcs $@.tmp $^
+	mv $@.tmp $@
 
-build/test_api: tests/test_api.cpp src/augment.hpp build/libaugment.a
-	$(CXX) $(CXXFLAGS) $(FLAGS) -Isrc -o $@ $< build/libaugment.a $(HDF5_LIBS)
+build/test_api: tests/integration/test_api.cpp include/cluster_augment/augment.hpp build/libaugment.a
+	$(CXX) $(CXXFLAGS) $(FLAGS) -Iinclude -o $@ $< build/libaugment.a $(HDF5_LIBS)
 
 .PHONY: test-api
 test-api: cluster_augment build/test_api
@@ -61,7 +62,7 @@ test-api: cluster_augment build/test_api
 PYTHON ?= python3
 .PHONY: test-hdf5 hdf5-libs
 test-hdf5: test-api
-	$(PYTHON) tests/test_hdf5.py
+	$(PYTHON) tests/integration/test_hdf5.py
 
 hdf5-libs:
 	@echo $(HDF5_LIBS)

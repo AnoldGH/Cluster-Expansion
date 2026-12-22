@@ -3,8 +3,8 @@
 #include <string>
 #include <vector>
 
-#include "types.hpp"
-#include "augment.hpp"
+#include "common/types.hpp"
+#include "cluster_augment/augment.hpp"
 
 // One row of an input file, with original ids:
 //   edge list   a = source node, b = target node

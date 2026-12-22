@@ -4,8 +4,8 @@
 #include <cstdio>
 #include <string>
 
-#include "assign_command.hpp"
-#include "dist_command.hpp"
+#include "cli/assign_command.hpp"
+#include "cli/dist_command.hpp"
 
 namespace {
 

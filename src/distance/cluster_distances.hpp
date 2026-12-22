@@ -18,10 +18,10 @@
 #pragma once
 #include <vector>
 
-#include "bfs.hpp"
-#include "graph.hpp"
-#include "scope.hpp"
-#include "types.hpp"
+#include "bfs/bfs.hpp"
+#include "graph/graph.hpp"
+#include "common/scope.hpp"
+#include "common/types.hpp"
 
 // The network organized by cluster. Members of singleton clusters count as unclustered.
 // Keeps a reference to the graph, which must exist for as long as the index is used.

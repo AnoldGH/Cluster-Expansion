@@ -4,7 +4,7 @@ from pathlib import Path
 
 import h5py
 
-directory = Path(__file__).resolve().parents[1] / "build/api"
+directory = Path(__file__).resolve().parents[2] / "build/api"
 metadata = json.loads((directory / "meta.json").read_text())
 with h5py.File(directory / "statistics.h5", "r") as f:
     assert f.attrs["schema_version"] == 1

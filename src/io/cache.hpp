@@ -1,8 +1,8 @@
 #pragma once
 #include <string>
-#include "graph.hpp"
-#include "pairs.hpp"
-#include "scope.hpp"
+#include "graph/graph.hpp"
+#include "distance/pair_stats.hpp"
+#include "common/scope.hpp"
 
 // Scopes available for these inputs. A changed input requires --force.
 ScopeSet cached_scopes(const std::string& dir, const NodeTable& nodes, bool force);

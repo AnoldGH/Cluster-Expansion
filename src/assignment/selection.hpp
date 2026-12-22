@@ -1,7 +1,7 @@
 #pragma once
-#include "graph.hpp"
-#include "pairs.hpp"
-#include "statistic.hpp"
+#include "graph/graph.hpp"
+#include "distance/pair_stats.hpp"
+#include "distance/statistic.hpp"
 
 // One node being added to one cluster, with its distance to that cluster. The node and the
 // cluster are internal numbers, not original ids.

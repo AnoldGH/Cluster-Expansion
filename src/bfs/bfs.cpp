@@ -6,7 +6,7 @@
 //
 // The search runs in rounds. Round 1 is given: the attachment sets are at distance 1.
 // Each later round finds the members that are one step further away, and counts them.
-#include "bfs.hpp"
+#include "bfs/bfs.hpp"
 
 #include <cstring>
 

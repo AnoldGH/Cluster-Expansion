@@ -3,13 +3,13 @@
 //   group_by_attachment  find the candidates and their distinct attachment sets
 //   run_batches          search from each distinct set
 // See cluster_distances.hpp for the vocabulary.
-#include "cluster_distances.hpp"
+#include "distance/cluster_distances.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <numeric>
 
-#include "parallel_sort.hpp"
+#include "common/parallel_sort.hpp"
 
 ClusterIndex make_cluster_index(const Graph& graph, const NodeTable& nodes, ScopeSet scopes) {
     const u32 num_nodes = u32(nodes.node_id.size());

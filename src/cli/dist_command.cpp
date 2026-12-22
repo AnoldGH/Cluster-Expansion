@@ -1,5 +1,5 @@
 // CLI orchestration and cache reuse for the dist command.
-#include "dist_command.hpp"
+#include "cli/dist_command.hpp"
 
 #include <omp.h>
 #include <json.hpp>
@@ -10,8 +10,8 @@
 #include <iomanip>
 #include <sstream>
 
-#include "distance.hpp"
-#include "store.hpp"
+#include "distance/distance.hpp"
+#include "io/cache.hpp"
 
 namespace {
 

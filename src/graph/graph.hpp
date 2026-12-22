@@ -6,8 +6,8 @@
 #pragma once
 #include <vector>
 
-#include "input.hpp"
-#include "types.hpp"
+#include "io/input.hpp"
+#include "common/types.hpp"
 
 // Everything known about the nodes and the input clustering, but not the edges.
 struct NodeTable {

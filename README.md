@@ -59,10 +59,10 @@ refuses to mix results from different inputs. `dump` writes the histograms as CS
 ## C++ experiments
 
 Build with `make build/libaugment.a`. Save this as `example.cpp` and compile with
-`g++ -std=c++17 -fopenmp -Isrc example.cpp build/libaugment.a $(make -s hdf5-libs) -o example`.
+`g++ -std=c++17 -fopenmp -Iinclude example.cpp build/libaugment.a $(make -s hdf5-libs) -o example`.
 
 ```cpp
-#include "augment.hpp"
+#include "cluster_augment/augment.hpp"
 #include <iostream>
 
 int main() {
@@ -79,5 +79,5 @@ int main() {
 Use `augment::Distances::load("stats/")` to reuse CLI results. For a partial
 cache pass the matching second argument, e.g. `augment::Candidates::Unclustered`.
 Each result owns its full `memberships` and its `additions` in original IDs.
-Use `OMP_NUM_THREADS` to set parallelism. See the [public header](src/augment.hpp)
+Use `OMP_NUM_THREADS` to set parallelism. See the [public header](include/cluster_augment/augment.hpp)
 and [developer guide](docs/architecture.md).

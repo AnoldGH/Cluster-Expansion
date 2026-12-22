@@ -18,7 +18,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 
 BIN = Path(os.environ.get("CLUSTER_AUGMENT") or
-           Path(__file__).resolve().parent.parent / "cluster_augment")
+           Path(__file__).resolve().parents[2] / "cluster_augment")
 INF = float("inf")
 
 

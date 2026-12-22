@@ -1,6 +1,6 @@
 #pragma once
 #include <vector>
-#include "types.hpp"
+#include "common/types.hpp"
 
 // A borrowed slice. Bin zero counts unreachable members.
 struct HistogramView {

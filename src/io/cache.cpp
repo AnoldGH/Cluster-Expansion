@@ -1,5 +1,5 @@
 // HDF5 schema and Python examples are in docs/cache.md.
-#include "store.hpp"
+#include "io/cache.hpp"
 #include <H5Cpp.h>
 #include <algorithm>
 #include <filesystem>

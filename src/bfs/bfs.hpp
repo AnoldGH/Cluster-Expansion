@@ -6,7 +6,7 @@
 #pragma once
 #include <vector>
 
-#include "types.hpp"
+#include "common/types.hpp"
 
 // The edges with both ends inside the cluster.
 // The neighbours of member v are adj[off[v]], ..., adj[off[v+1] - 1].

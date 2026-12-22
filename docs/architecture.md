@@ -1,6 +1,6 @@
 # Following a candidate through the code
 
-Start with [augment.hpp](../src/augment.hpp) for C++ or [main.cpp](../src/main.cpp)
+Start with [augment.hpp](../include/cluster_augment/augment.hpp) for C++ or [main.cpp](../src/cli/main.cpp)
 for the CLI. Both call the same distance and selection functions.
 
 1. **Number the graph.** `graph.cpp` maps original signed IDs to dense indices.
@@ -15,7 +15,7 @@ for the CLI. Both call the same distance and selection functions.
    100 in the [example](method.md), the search starts at 11. The histogram
    `[0, 1, 1]` records zero unreachable members and one each at distances 1 and 2.
 4. **Store or retain.** `distance.cpp::collect` packs one candidate scope into
-   [PairStats](../src/pairs.hpp). The CLI writes each table through `store.cpp`
+   [PairStats](../src/distance/pair_stats.hpp). The CLI writes each table through `cache.cpp`
    as it arrives. The C++ snapshot retains the requested tables and node labels.
    The graph and per-cluster results are released after computation.
 5. **Select and emit.** `selection.cpp` evaluates each distinct histogram once
@@ -34,7 +34,7 @@ for the CLI. Both call the same distance and selection functions.
   `augment.cpp` and `assign_command.cpp`.
 - For a new output format, use `Result` or change `assign_command.cpp`.
   The CLI streams the merged rows to avoid allocating a second full clustering.
-- For cache changes, start with `dist_command.cpp` for reuse and `store.cpp`
+- For cache changes, start with `dist_command.cpp` for reuse and `cache.cpp`
   for the [HDF5 schema](cache.md). A change in path or eligibility semantics also needs
   cache invalidation, even if the array layout stays the same.
 

@@ -2,7 +2,7 @@
 #pragma once
 #include <string>
 
-#include "scope.hpp"
+#include "common/scope.hpp"
 
 // The command-line options of `dist`.
 struct DistOptions {

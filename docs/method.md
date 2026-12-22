@@ -46,4 +46,4 @@ The cross-edge also makes −5 eligible for 200 and 33 eligible for 100.
 
 In each case the singleton row disappears. With the maximum statistic at the
 same threshold, all four scores are 2 and the original five rows remain.
-The [API test](../tests/test_api.cpp) uses this graph.
+The [API test](../tests/integration/test_api.cpp) uses this graph.

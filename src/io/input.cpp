@@ -3,7 +3,7 @@
 //
 // Text is passed around as a pair of pointers: `pos` is the next character to read, and
 // `end` is just past the last one.
-#include "input.hpp"
+#include "io/input.hpp"
 
 #define XXH_INLINE_ALL
 #include <xxhash.h>

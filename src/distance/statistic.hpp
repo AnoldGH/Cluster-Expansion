@@ -8,7 +8,7 @@
 #include <limits>
 #include <string>
 
-#include "types.hpp"
+#include "common/types.hpp"
 
 constexpr double INF = std::numeric_limits<double>::infinity();
 

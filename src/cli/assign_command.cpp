@@ -1,8 +1,8 @@
 // CLI output and reporting for assign and dump.
-#include "assign_command.hpp"
+#include "cli/assign_command.hpp"
 #include <cstdio>
-#include "selection.hpp"
-#include "store.hpp"
+#include "assignment/selection.hpp"
+#include "io/cache.hpp"
 
 namespace {
 

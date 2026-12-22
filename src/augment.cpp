@@ -1,10 +1,10 @@
-#include "augment.hpp"
+#include "cluster_augment/augment.hpp"
 
 #include <map>
 
-#include "distance.hpp"
-#include "selection.hpp"
-#include "store.hpp"
+#include "distance/distance.hpp"
+#include "assignment/selection.hpp"
+#include "io/cache.hpp"
 
 namespace augment {
 namespace {
