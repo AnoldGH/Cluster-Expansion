@@ -1,24 +1,9 @@
-// Stage 1 of the program: the `dist` subcommand.
-//
-// Computes the distances from every candidate node to every cluster it is adjacent to, and
-// saves them as histograms. This file decides what to compute and in which order, and saves
-// the results. The actual work is in cluster_distances.cpp (one cluster) and bfs.cpp (the
-// search). The vocabulary is defined at the top of cluster_distances.hpp.
-//
-// run_dist, at the end of the file, is the place to start reading.
-#include "dist.hpp"
-
+#include "distance.hpp"
 #include <omp.h>
-#include <sys/stat.h>
-
 #include <algorithm>
-#include <cerrno>
 #include <cstdio>
-#include <cstring>
 #include <numeric>
-
 #include "cluster_distances.hpp"
-#include "store.hpp"
 
 namespace {
 
@@ -65,72 +50,6 @@ PairStats collect(const ClusterIndex& index, const std::vector<ClusterResult>& r
         stats.cluster_off.push_back(stats.node.size());
     }
     return stats;
-}
-
-// Escapes quotes and backslashes, so that a file path can be put in a JSON string.
-std::string json_escape(const std::string& s) {
-    std::string out;
-    for (char ch : s) {
-        if (ch == '"' || ch == '\\') out += '\\';
-        out += ch;
-    }
-    return out;
-}
-
-// Writes meta.json, which tells people what a statistics directory was computed from. The
-// program never reads it; it checks the hashes stored in the .bin files instead.
-void write_meta(const DistOptions& o, const NodeTable& nodes, const Graph& graph) {
-    const std::string path = o.stats_dir + "/meta.json";
-    FILE* f = fopen(path.c_str(), "w");
-    if (!f) throw Error("cannot write " + path);
-    fprintf(f,
-            "{\n  \"edgelist\": \"%s\",\n  \"clustering\": \"%s\",\n"
-            "  \"edgelist_hash\": \"%016lx\",\n  \"clustering_hash\": \"%016lx\",\n"
-            "  \"nodes\": %zu,\n  \"edges\": %zu,\n  \"clusters\": %zu,\n"
-            "  \"distance\": \"unweighted shortest path inside C + {x}\"\n}\n",
-            json_escape(o.edgelist).c_str(), json_escape(o.clustering).c_str(), nodes.graph_hash,
-            nodes.clustering_hash, nodes.node_id.size(), graph.adj.size() / 2,
-            nodes.cluster_id.size());
-    if (fclose(f) != 0) throw Error("cannot write " + path);
-}
-
-// Decides which scopes still have to be computed, given what the statistics directory
-// already holds. Also creates the directory if it does not exist.
-//
-// `nodes` only needs its two hashes, which identify the input files.
-//
-//   directory holds               without --force          with --force
-//   nothing                       compute everything       compute everything
-//   results for the same inputs   compute what is missing  compute everything
-//   results for other inputs      error                    delete them, compute everything
-//
-// "Everything" means the scopes requested with --scope.
-ScopeSet plan_reuse(const DistOptions& o, const NodeTable& nodes) {
-    if (mkdir(o.stats_dir.c_str(), 0777) != 0 && errno != EEXIST)
-        throw Error("cannot create " + o.stats_dir + ": " + strerror(errno));
-
-    ScopeSet todo = o.scopes;
-    u64 graph_hash, clustering_hash;
-    if (!peek_hashes(nodes_path(o.stats_dir), graph_hash, clustering_hash)) return todo;
-
-    const bool same_inputs =
-        graph_hash == nodes.graph_hash && clustering_hash == nodes.clustering_hash;
-    if (!same_inputs) {
-        if (!o.force)
-            throw Error(o.stats_dir +
-                        " holds distances for a different network or clustering; use another "
-                        "--stats-dir, or --force to replace them");
-        for (Scope s : ALL_SCOPES) remove(pairs_path(o.stats_dir, s).c_str());
-        return todo;
-    }
-    if (o.force) return todo;
-    for (Scope s : ALL_SCOPES) {
-        const std::string path = pairs_path(o.stats_dir, s);
-        if (!todo.has(s) || !file_exists(path)) continue;
-        fprintf(stderr, "%s already computed, reusing\n", path.c_str());
-        todo.remove(s);
-    }
-    return todo;
 }
 
 // (Heuristic) Estimates how long each cluster will take, in arbitrary units. Used only to
@@ -208,7 +127,7 @@ Schedule make_schedule(const ClusterIndex& index, int threads, double memory_bud
 //   mem_gb   the --mem-gb option: limit on the search's working memory
 // Returns one result per cluster; it is empty for clusters without candidates.
 std::vector<ClusterResult> compute_all(const ClusterIndex& index, const NodeTable& nodes,
-                                       int threads, double mem_gb) {
+                                       int threads, double mem_gb, bool progress) {
     const double memory_budget = mem_gb * 1e9;
     const Schedule schedule = make_schedule(index, threads, memory_budget);
     const std::vector<u32>&big = schedule.big, &small = schedule.small;
@@ -219,59 +138,30 @@ std::vector<ClusterResult> compute_all(const ClusterIndex& index, const NodeTabl
     for (u32 c : big) {
         const double threads_that_fit = memory_budget / bfs_state_bytes(index.size(c));
         const int threads_used = std::max(1, int(std::min(double(threads), threads_that_fit)));
-        if (threads_used < threads)
+        if (progress && threads_used < threads)
             fprintf(stderr, "cluster %ld: %d of %d threads fit in --mem-gb %g\n",
                     long(nodes.cluster_id[c]), threads_used, threads, mem_gb);
-        results[c] = compute_cluster_distances(index, c, threads_used);
+        results[c] = compute_cluster_distances(index, c, threads_used, progress);
     }
 
     // Small clusters: many at the same time, with one thread each.
 #pragma omp parallel for schedule(dynamic, 1)
     for (size_t i = 0; i < small.size(); i++)
-        results[small[i]] = compute_cluster_distances(index, small[i], 1);
+        results[small[i]] = compute_cluster_distances(index, small[i], 1, false);
 
-    fprintf(stderr, "distances for %zu clusters (%zu run with parallel batches) in %.1fs\n",
-            big.size() + small.size(), big.size(), now_seconds() - began);
+    if (progress)
+        fprintf(stderr, "distances for %zu clusters (%zu run with parallel batches) in %.1fs\n",
+                big.size() + small.size(), big.size(), now_seconds() - began);
     return results;
 }
 
 }  // namespace
 
-void run_dist(const DistOptions& o) {
-    if (o.threads > 0) omp_set_num_threads(o.threads);
-    const int threads = omp_get_max_threads();
-    const double began = now_seconds();
-
-    // Step 1: read the input files.
-    NodeTable nodes;
-    auto edges = read_pairs(o.edgelist, false, nodes.graph_hash);
-    auto membership = read_pairs(o.clustering, true, nodes.clustering_hash);
-
-    // Step 2: check if saved intermediate results are reusable.
-    const ScopeSet todo = plan_reuse(o, nodes);
-    if (todo.empty()) return;
-
-    // Step 3: construct internal graph and cluster representations.
-    Graph graph;
-    build(std::move(edges), membership, nodes, graph);
-    std::vector<IdPair>().swap(membership);  // releases the memory
-    fprintf(stderr, "loaded %zu nodes, %zu edges, %zu clusters in %.1fs\n", nodes.node_id.size(),
-            graph.adj.size() / 2, nodes.cluster_id.size(), now_seconds() - began);
-
-    // Step 4: compute the distances.
-    const ClusterIndex index = make_cluster_index(graph, nodes, todo);
-    const std::vector<ClusterResult> results = compute_all(index, nodes, threads, o.mem_gb);
-
-    // Step 5: save them, with one file per scope.
-    save_nodes(o.stats_dir, nodes);
-    write_meta(o, nodes, graph);
-    for (Scope scope : ALL_SCOPES) {
-        if (!todo.has(scope)) continue;
-        const PairStats stats = collect(index, results, scope);
-        save_pairs(o.stats_dir, scope, nodes, stats);
-        fprintf(stderr, "%s: %zu pairs, %zu distinct histograms\n",
-                pairs_path(o.stats_dir, scope).c_str(), stats.node.size(),
-                stats.hist_off.size() - 1);
-    }
-    fprintf(stderr, "total %.1fs\n", now_seconds() - began);
+void compute_distances(const Graph& graph, const NodeTable& nodes, ScopeSet scopes,
+                       double mem_gb, const ReceivePairs& receive, bool progress) {
+    if (!(mem_gb > 0)) throw Error("BFS memory budget must be positive");
+    const ClusterIndex index = make_cluster_index(graph, nodes, scopes);
+    const auto results = compute_all(index, nodes, omp_get_max_threads(), mem_gb, progress);
+    for (Scope scope : ALL_SCOPES)
+        if (scopes.has(scope)) receive(scope, collect(index, results, scope));
 }

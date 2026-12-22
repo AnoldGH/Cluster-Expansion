@@ -5,8 +5,8 @@
 #include <set>
 #include <string>
 
-#include "assign.hpp"
-#include "dist.hpp"
+#include "assign_command.hpp"
+#include "dist_command.hpp"
 #include "scope.hpp"
 #include "types.hpp"
 
@@ -56,14 +56,12 @@ public:
 
     bool has(const std::string& name) const { return values.count(name); }
 
-    // The value of a required option.
     std::string get(const std::string& name) const {
         auto it = values.find(name);
         if (it == values.end() || it->second.empty()) throw Error("--" + name + " is required");
         return it->second;
     }
 
-    // The value of an optional option, or `fallback` if it was not given.
     std::string get(const std::string& name, const std::string& fallback) const {
         return has(name) ? get(name) : fallback;
     }

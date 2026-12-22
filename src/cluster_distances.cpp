@@ -158,7 +158,7 @@ CandidateGroups group_by_attachment(std::vector<u64>&& boundary, int threads) {
 //
 // Example: 1300 sets are searched in three batches of 512, 512 and 276.
 std::vector<Hist> run_batches(const Subgraph& subgraph, const std::vector<AttachmentSet>& sets,
-                              int threads) {
+                              int threads, bool progress) {
     std::vector<Hist> hists(sets.size());
     const i64 num_batches = i64((sets.size() + BATCH_SIZE - 1) / BATCH_SIZE);  // rounded up
     const double began = now_seconds();
@@ -171,7 +171,7 @@ std::vector<Hist> run_batches(const Subgraph& subgraph, const std::vector<Attach
         batched_bfs(subgraph, &sets[first], num_sets, &hists[first]);
 
         // Only very large clusters run with several threads, and only those need progress.
-        if (threads > 1) {
+        if (progress && threads > 1) {
 #pragma omp critical(progress)
             {
                 batches_done++;
@@ -189,10 +189,10 @@ std::vector<Hist> run_batches(const Subgraph& subgraph, const std::vector<Attach
 
 }  // namespace
 
-ClusterResult compute_cluster_distances(const ClusterIndex& index, u32 c, int threads) {
+ClusterResult compute_cluster_distances(const ClusterIndex& index, u32 c, int threads, bool progress) {
     ExtractedCluster cluster = extract_cluster(index, c);
     if (cluster.boundary.empty()) return {};
     CandidateGroups groups = group_by_attachment(std::move(cluster.boundary), threads);
-    std::vector<Hist> hists = run_batches(cluster.subgraph, groups.distinct, threads);
+    std::vector<Hist> hists = run_batches(cluster.subgraph, groups.distinct, threads, progress);
     return {std::move(groups.node), std::move(groups.group), std::move(hists)};
 }

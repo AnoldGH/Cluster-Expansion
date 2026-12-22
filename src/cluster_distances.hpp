@@ -64,4 +64,4 @@ struct ClusterResult {
 // Returns an empty result if the cluster has no candidates.
 //
 // With threads = 1, it can be called for different clusters at the same time.
-ClusterResult compute_cluster_distances(const ClusterIndex& index, u32 c, int threads);
+ClusterResult compute_cluster_distances(const ClusterIndex& index, u32 c, int threads, bool progress);

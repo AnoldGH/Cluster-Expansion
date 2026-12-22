@@ -4,13 +4,12 @@
 #include <vector>
 
 #include "types.hpp"
+#include "augment.hpp"
 
 // One row of an input file, with original ids:
 //   edge list   a = source node, b = target node
 //   clustering  a = node, b = cluster
-struct IdPair {
-    i64 a, b;
-};
+using IdPair = augment::Row;
 
 // Reads the first two columns of a text file, which must be integers.
 //

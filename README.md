@@ -11,28 +11,28 @@ make test       # compares against a direct Python implementation of the definit
 ./cluster_augment dist --edgelist net.edgelist --clustering net.cluster --stats-dir stats/ --threads 16
 
 # Stage 2: assignment (repeat for any B, mode or statistic)
-./cluster_augment assign --stats-dir stats/ --mode disjoint --B 2 --output out.cluster
-./cluster_augment assign --stats-dir stats/ --mode overlap --stat mean --B 1.8 --output out.cluster
+./cluster_augment assign --stats-dir stats/ --mode disjoint --B 2 --output disjoint.csv
+./cluster_augment assign --stats-dir stats/ --mode overlap --stat mean --B 1.8 --output overlap.csv
 ```
 
 Inputs are CSV/TSV with integer ids: `source,target` and `node_id,cluster_id`. A header is
 optional. Output is `node_id,cluster_id`; in overlap mode a node may have several rows.
 Run with `--help` for all options.
 
-## Definitions
+## Choose candidates
 
-- `dist(x, C)` exists for x outside C with a neighbour in C. Paths use only nodes of C + {x},
-  and are unweighted. It is summarized over all members of C (`--stat`, default median).
-- **disjoint**: each unclustered node joins its closest cluster if that distance is <= B. Ties are
-  broken at random, reproducibly from `--seed`.
-- **overlap**: every node, clustered or not, joins every cluster with distance <= B.
-  `--candidates` restricts this to clustered or unclustered nodes.
-- Distances always refer to the input clusters, not to clusters that have already grown.
-- The network is treated as simple and undirected; extra edgelist columns are ignored.
-- Members of singleton clusters count as unclustered, and singletons do not attract nodes. A
-  singleton's row is dropped from the output if its node joins another cluster.
-- The median of an even number of distances is the mean of the middle two.
-- Members of C that x cannot reach (C disconnected) are at distance infinity.
+`dist --scope` controls which distances you save. `assign --candidates` filters
+the saved distances used in overlap mode. Both default to `all`.
+
+| Goal | Minimum dist scope | Assignment options |
+|---|---|---|
+| Put uncovered nodes in their closest qualifying core | unclustered | `--mode disjoint` |
+| Put uncovered nodes in every qualifying core | unclustered | `--mode overlap --candidates unclustered` |
+| Give existing core members additional memberships | clustered | `--mode overlap --candidates clustered` |
+| Allow both kinds of additions | all | `--mode overlap` |
+
+Singletons count as uncovered. Distances use the original cores and paths inside
+the candidate plus the core. See [rules and worked example](docs/method.md).
 
 ## Statistics directory
 
@@ -42,24 +42,28 @@ recomputes distances. `dist --scope unclustered` is enough for disjoint mode; a 
 `--scope all` adds only the missing part. The files record a fingerprint of both inputs, and `dist`
 refuses to mix results from different inputs. `dump` writes the histograms as CSV.
 
-## How stage 1 works
+## C++ experiments
 
-A path from x into C starts with an edge to some member of S = N(x) & C, so
-`d(x, c) = 1 + d_C(S, c)`: one breadth-first search inside C started from all of S. Candidates with
-the same S share a search, and up to 512 distinct sets are searched together using one bit each.
-Only the clusters being processed have working state in memory; no node-to-node matrix is kept.
-Clusters run in parallel, and very large ones are split into parallel batches instead.
+Build with `make build/libaugment.a`. Save this as `example.cpp` and compile with
+`g++ -std=c++17 -fopenmp -Isrc example.cpp build/libaugment.a -o example`.
 
-## Code layout
+```cpp
+#include "augment.hpp"
+#include <iostream>
 
-| File in `src/` | Contents |
-|---|---|
-| `main.cpp` | command line |
-| `dist.cpp` | stage 1: what to compute, in which order, and saving it |
-| `cluster_distances.cpp` | stage 1 for one cluster: candidates, attachment sets, batches |
-| `bfs.cpp` | the batched search inside a cluster (speed-critical) |
-| `assign.cpp` | stage 2: choosing and writing memberships, `dump` |
-| `statistic.hpp` | median, mean, max and quantiles of a histogram |
-| `store.cpp` | reading and writing the statistics directory |
-| `input.cpp`, `graph.cpp` | parsing text files; building the network and clustering |
-| `types.hpp`, `scope.hpp`, `parallel_sort.hpp` | small shared definitions |
+int main() {
+    auto distances = augment::Distances::compute(
+        {{-5, 11}, {33, 44}, {-5, 33}, {99, 11}, {99, 44}},  // edges
+        {{-5, 100}, {11, 100}, {33, 200}, {44, 200}, {99, 300}});  // memberships
+
+    auto one = distances.disjoint(1.5);
+    auto all = distances.overlap(1.5);
+    std::cout << one.additions.size() << " " << all.additions.size() << "\n";  // 1 4
+}
+```
+
+Use `augment::Distances::load("stats/")` to reuse CLI results. For a partial
+cache pass the matching second argument, e.g. `augment::Candidates::Unclustered`.
+Each result owns its full `memberships` and its `additions` in original IDs.
+Use `OMP_NUM_THREADS` to set parallelism. See the [public header](src/augment.hpp)
+and [developer guide](docs/architecture.md).
