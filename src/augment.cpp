@@ -9,10 +9,12 @@
 namespace augment {
 namespace {
 
+// Record whether to consider unclustered / clustered nodes
 ScopeSet scopes(Candidates c) {
     return {c != Candidates::Clustered, c != Candidates::Unclustered};
 }
 
+// Build user-facing results
 Result original_ids(const NodeTable& nodes, const Selection& selection) {
     Result result;
     result.ties = selection.tied;
