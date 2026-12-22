@@ -12,13 +12,18 @@ import os
 import random
 import statistics
 import subprocess
+import sys
 import tempfile
 import unittest
-from collections import defaultdict, deque
+from collections import defaultdict
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from baseline.oac import assign, brute_distances
+
 BIN = Path(os.environ.get("CLUSTER_AUGMENT") or
-           Path(__file__).resolve().parents[2] / "cluster_augment")
+           ROOT / "cluster_augment")
 INF = float("inf")
 
 
@@ -34,40 +39,6 @@ def rows(path):
     """The rows of a CSV file as tuples of strings, without the header."""
     with open(path) as f:
         return [tuple(r) for r in list(csv.reader(f))[1:]]
-
-
-def brute_distances(edges, clustering):
-    """Computes all distances directly from the definition.
-
-    edges is a list of (node, node), clustering a dict {node: cluster}.
-
-    Returns {(x, C): distances}, with an entry for each node x outside a cluster C that has a
-    neighbour in C. The distances are those from x to every member of C, sorted, with INF for
-    unreachable ones. They come from one ordinary BFS per pair that may only visit C and x.
-    Clusters with a single member are left out.
-    """
-    adj = defaultdict(set)
-    for a, b in edges:
-        if a != b:
-            adj[a].add(b)
-            adj[b].add(a)
-    members = defaultdict(set)
-    for v, c in clustering.items():
-        members[c].add(v)
-    out = {}
-    for c, mem in members.items():
-        if len(mem) < 2:
-            continue
-        for x in {u for v in mem for u in adj[v]} - mem:
-            allowed, dist, queue = mem | {x}, {x: 0}, deque([x])
-            while queue:
-                v = queue.popleft()
-                for u in adj[v] & allowed:
-                    if u not in dist:
-                        dist[u] = dist[v] + 1
-                        queue.append(u)
-            out[x, c] = sorted(dist.get(v, INF) for v in mem)
-    return out
 
 
 def random_case(rng, n, k, p_in, p_out, coverage):
@@ -162,8 +133,11 @@ class Tests(unittest.TestCase):
                         over = {k for k, d in value.items() if d <= B}
                         moved = {x for x, _ in over}
                         keep = {(v, c) for v, c in original if v in core or v not in moved}
-                        self.assertEqual(case.assign("overlap", B, "--stat", name), keep | over)
+                        overlap = case.assign("overlap", B, "--stat", name)
+                        self.assertEqual(overlap, keep | over)
+                        self.assertEqual(overlap, assign(label, truth, "overlap", B, name))
                         got = case.assign("disjoint", B, "--stat", name, "--seed", i)
+                        self.assertEqual(got, assign(label, truth, "disjoint", B, name, i))
                         added = got - original
                         self.assertEqual(len({v for v, _ in got}), len(got))
                         self.assertEqual({x for x, _ in added},
@@ -173,6 +147,31 @@ class Tests(unittest.TestCase):
                         previous = added
                         if B < 1:
                             self.assertEqual(got, original)
+
+    def test_baseline_cli(self):
+        edges = [(-5, 11), (33, 44), (-5, 33), (99, 11), (99, 44)]
+        labels = {-5: 100, 11: 100, 33: 200, 44: 200, 99: 300}
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Case(tmp, edges, labels)
+            case.dist("stats", "--threads", 1)
+            output = case.dir / "baseline.csv"
+            check = case.dir / "out.csv"
+            for mode, extra, count in [("disjoint", ["--seed", "42"], 5),
+                                       ("overlap", [], 8),
+                                       ("overlap", ["--candidates", "unclustered"], 6),
+                                       ("overlap", ["--candidates", "clustered"], 7)]:
+                case.assign(mode, 1.5, *extra)
+                command = [sys.executable, ROOT / "baseline/oac.py", "--edgelist", case.net,
+                           "--clustering", case.clu, "--mode", mode, "--B", "1.5", *extra,
+                           "--output", output, "--check", check]
+                subprocess.run(command, check=True, capture_output=True)
+                self.assertEqual(len(rows(output)), count)
+                self.assertCountEqual(rows(output), rows(check))
+            with check.open("a") as stream:
+                stream.write("99,300\n")  # duplicate singleton row
+            failed = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("1 extra", failed.stderr)
 
     def test_definition_0(self):
         self.check_against_definition(0)

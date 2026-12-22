@@ -33,7 +33,7 @@ build/%.o: src/%.cpp Makefile
 
 # Test methods are independent; run them side by side.
 TESTS = definition_0 definition_1 definition_2 definition_3 \
-        large_cluster_many_batches ties_are_random_and_reproducible reuse_and_errors cli_and_ids empty_and_recovery
+        large_cluster_many_batches ties_are_random_and_reproducible reuse_and_errors cli_and_ids empty_and_recovery baseline_cli
 test: cluster_augment test-api test-unit
 	@printf '%s\n' $(TESTS) | xargs -P 7 -I{} python3 tests/integration/test_cluster_augment.py Tests.test_{}
 

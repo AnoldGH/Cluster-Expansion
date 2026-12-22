@@ -29,6 +29,30 @@ IDs may span the full signed 64-bit range. Missing parent directories for
 The [third-party headers](third_party/README.md) are included for offline builds.
 CLI11, nlohmann/json, mio and xxHash need no separate installation.
 
+## Check the optimized result with ordinary BFS
+
+[baseline/oac.py](baseline/oac.py) runs on Python 3 using only the standard
+library. It reads the original inputs and runs a separate queue BFS from each
+external node into each adjacent core. It stores individual member distances,
+including infinity for unreachable members. Use it on small graphs or samples.
+
+After the disjoint example above, run
+
+```bash
+python3 baseline/oac.py --edgelist net.edgelist --clustering net.cluster \
+    --mode disjoint --B 2 --output reference.csv --check disjoint.csv
+```
+
+Omit `--check` to run independently. The comparison ignores row order, counts
+duplicate rows, and exits with an error on disagreement. Use the same `--stat`,
+`--seed`, and overlap `--candidates` as the toolkit. The defaults are median,
+seed 0, and all candidates for overlap. Both implementations use the same
+seeded tie rule so even tied placements are comparable.
+
+`make test` compares full distance distributions and memberships on 60 random
+graphs. This checks implementation agreement with the [OAC rules](docs/method.md).
+Evaluating clustering quality requires a separate experiment.
+
 ## Choose candidates
 
 `dist --scope` controls which distances you save. `assign --candidates` filters
