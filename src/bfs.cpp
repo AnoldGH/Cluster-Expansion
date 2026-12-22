@@ -46,7 +46,7 @@ struct ColumnCounter {
 };
 
 template <int W>
-void bfs_batch(const LocalGraph& g, const Range* sources, u32 count, Hist* out) {
+void bfs_batch(const Subgraph& g, const AttachmentSet* sources, u32 count, Hist* out) {
     const u32 n = g.n();
     std::vector<Bits<W>> seen(n, Bits<W>{}), cur(n, Bits<W>{}), next(n, Bits<W>{});
     std::vector<u32> frontier, touched;
@@ -129,7 +129,7 @@ void bfs_batch(const LocalGraph& g, const Range* sources, u32 count, Hist* out) 
 
 }  // namespace
 
-void bfs_any(const LocalGraph& g, const Range* s, u32 count, Hist* out) {
+void batched_bfs(const Subgraph& g, const AttachmentSet* s, u32 count, Hist* out) {
     if (count <= 64)
         bfs_batch<1>(g, s, count, out);
     else if (count <= 256)

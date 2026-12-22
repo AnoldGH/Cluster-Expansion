@@ -2,12 +2,13 @@
 #pragma once
 #include <string>
 
+#include "scope.hpp"
 #include "types.hpp"
 
 struct AssignOptions {
     std::string stats_dir, output, additions, stat = "median";
     bool overlap = false;
-    bool unclustered = true, clustered = true;  // candidates (overlap only)
+    ScopeSet candidates;  // overlap only
     double B = 0;
     u64 seed = 0;
 };

@@ -6,23 +6,23 @@
 
 #include "parallel_sort.hpp"
 
-ClusterResult process(const Context& cx, u32 c, int threads) {
-    const u32* members = cx.members.data() + cx.member_off[c];
-    const u32 n = u32(cx.member_off[c + 1] - cx.member_off[c]);
+ClusterResult compute_cluster_distances(const ClusterIndex& index, u32 c, int threads) {
+    const u32* members = index.members.data() + index.member_off[c];
+    const u32 n = u32(index.member_off[c + 1] - index.member_off[c]);
 
-    LocalGraph lg;
-    lg.off.assign(n + 1, 0);
+    Subgraph subgraph;
+    subgraph.off.assign(n + 1, 0);
     std::vector<u64> boundary;  // (candidate << 32) | local member
     for (u32 i = 0; i < n; i++) {
         const u32 v = members[i];
-        for (u64 e = cx.g.off[v]; e < cx.g.off[v + 1]; e++) {
-            const u32 x = cx.g.adj[e];
-            if (cx.cluster[x] == c)
-                lg.adj.push_back(cx.local[x]);
-            else if (cx.wanted(x))
+        for (u64 e = index.graph.off[v]; e < index.graph.off[v + 1]; e++) {
+            const u32 x = index.graph.adj[e];
+            if (index.cluster[x] == c)
+                subgraph.adj.push_back(index.local[x]);
+            else if (index.wanted(x))
                 boundary.push_back(u64(x) << 32 | i);
         }
-        lg.off[i + 1] = lg.adj.size();
+        subgraph.off[i + 1] = subgraph.adj.size();
     }
 
     ClusterResult r;
@@ -45,20 +45,22 @@ ClusterResult process(const Context& cx, u32 c, int threads) {
 
     // Lexicographic order puts equal sets together, and sets sharing a first member
     // close to each other, so that batches have overlapping frontiers.
-    auto range = [&](u32 j) { return Range{&attach[start[j]], attach.data() + start[j + 1]}; };
+    auto range = [&](u32 j) {
+        return AttachmentSet{&attach[start[j]], attach.data() + start[j + 1]};
+    };
     std::vector<u32> order(r.node.size());
     std::iota(order.begin(), order.end(), 0u);
 
     auto less = [&](u32 a, u32 b) {
-        Range p = range(a), q = range(b);
+        AttachmentSet p = range(a), q = range(b);
         return std::lexicographical_compare(p.begin, p.end, q.begin, q.end);
     };
     par_sort(order.begin(), order.end(), less, threads);
 
-    std::vector<Range> distinct;
+    std::vector<AttachmentSet> distinct;
     r.hist_index.resize(order.size());
     for (u32 j : order) {
-        Range p = range(j);
+        AttachmentSet p = range(j);
         if (distinct.empty() ||
             !std::equal(p.begin, p.end, distinct.back().begin, distinct.back().end))
             distinct.push_back(p);
@@ -66,15 +68,15 @@ ClusterResult process(const Context& cx, u32 c, int threads) {
     }
 
     r.hists.resize(distinct.size());
-    const i64 batches = i64((distinct.size() + BATCH - 1) / BATCH);
+    const i64 batches = i64((distinct.size() + BATCH_SIZE - 1) / BATCH_SIZE);
     const double began = now_seconds();
     double last = began;
     i64 done = 0;
 #pragma omp parallel for schedule(dynamic) num_threads(threads) if (threads > 1)
     for (i64 b = 0; b < batches; b++) {
-        const size_t lo = size_t(b) * BATCH;
-        const u32 count = u32(std::min<size_t>(BATCH, distinct.size() - lo));
-        bfs_any(lg, &distinct[lo], count, &r.hists[lo]);
+        const size_t lo = size_t(b) * BATCH_SIZE;
+        const u32 count = u32(std::min<size_t>(BATCH_SIZE, distinct.size() - lo));
+        batched_bfs(subgraph, &distinct[lo], count, &r.hists[lo]);
         if (threads > 1) {
 #pragma omp critical(progress)
             {

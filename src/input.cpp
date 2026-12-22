@@ -41,7 +41,7 @@ struct MappedFile {
     MappedFile& operator=(const MappedFile&) = delete;
 };
 
-u64 mix(u64 x) {
+u64 scramble(u64 x) {
     x ^= x >> 30;
     x *= 0xbf58476d1ce4e5b9ULL;
     x ^= x >> 27;
@@ -49,28 +49,30 @@ u64 mix(u64 x) {
     return x ^ (x >> 31);
 }
 
+u64 hash_block(const char* p, size_t len) {
+    u64 h = 0x9e3779b97f4a7c15ULL;
+    for (; len >= 8; p += 8, len -= 8) {
+        u64 w;
+        memcpy(&w, p, 8);
+        h = (h ^ w) * 0x9fb21c651e98df25ULL;
+        h ^= h >> 32;
+    }
+    u64 w = 0;
+    memcpy(&w, p, len);
+    return scramble(h ^ w);
+}
+
 // Hash in fixed-size blocks so the result does not depend on the thread count.
-u64 hash_bytes(const char* p, size_t n) {
+u64 fingerprint(const char* p, size_t n) {
     const size_t block = size_t(1) << 24;
     const size_t blocks = (n + block - 1) / block;
     std::vector<u64> part(blocks);
 #pragma omp parallel for schedule(dynamic)
     for (size_t b = 0; b < blocks; b++) {
-        const char* q = p + b * block;
-        size_t len = std::min(block, n - b * block);
-        u64 h = 0x9e3779b97f4a7c15ULL;
-        for (; len >= 8; q += 8, len -= 8) {
-            u64 w;
-            memcpy(&w, q, 8);
-            h = (h ^ w) * 0x9fb21c651e98df25ULL;
-            h ^= h >> 32;
-        }
-        u64 w = 0;
-        memcpy(&w, q, len);
-        part[b] = mix(h ^ w);
+        part[b] = hash_block(p + b * block, std::min(block, n - b * block));
     }
-    u64 h = mix(n + 1);
-    for (u64 x : part) h = mix(h ^ x) + 0x9e3779b97f4a7c15ULL;
+    u64 h = scramble(n + 1);
+    for (u64 x : part) h = scramble(h ^ x) + 0x9e3779b97f4a7c15ULL;
     return h;
 }
 
@@ -110,7 +112,7 @@ const char* line_end(const char* p, const char* e) {
 
 std::vector<IdPair> read_pairs(const std::string& path, bool is_clustering, u64& hash) {
     MappedFile f(path);
-    hash = hash_bytes(f.data, f.size);
+    hash = fingerprint(f.data, f.size);
     const char* p = f.data;
     const char* end = f.data + f.size;
 

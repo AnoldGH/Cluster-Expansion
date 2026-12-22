@@ -2,9 +2,11 @@
 #pragma once
 #include <string>
 
+#include "scope.hpp"
+
 struct DistOptions {
     std::string edgelist, clustering, stats_dir;
-    bool unclustered = true, clustered = true;
+    ScopeSet scopes;
     bool force = false;
     int threads = 0;
     double mem_gb = 16;

@@ -6,6 +6,7 @@
 
 #include "assign.hpp"
 #include "dist.hpp"
+#include "scope.hpp"
 #include "types.hpp"
 
 static const char* USAGE =
@@ -73,12 +74,11 @@ public:
             throw Error("--" + k + " must be a non-negative integer");
         return std::stoull(s);
     }
-    void scope(const std::string& k, bool& unclustered, bool& clustered) const {
+    ScopeSet scopes(const std::string& k) const {
         const std::string s = get(k, "all");
         if (s != "all" && s != "unclustered" && s != "clustered")
             throw Error("--" + k + " must be unclustered, clustered or all");
-        unclustered = s != "clustered";
-        clustered = s != "unclustered";
+        return {s != "clustered", s != "unclustered"};
     }
 };
 
@@ -98,7 +98,7 @@ int main(int argc, char** argv) {
             o.edgelist = a.get("edgelist");
             o.clustering = a.get("clustering");
             o.stats_dir = a.get("stats-dir");
-            a.scope("scope", o.unclustered, o.clustered);
+            o.scopes = a.scopes("scope");
             if (a.has("threads")) {
                 const u64 n = a.integer("threads");
                 if (n < 1 || n > 4096) throw Error("--threads must be between 1 and 4096");
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
             o.overlap = mode == "overlap";
             if (!o.overlap && a.has("candidates"))
                 throw Error("--candidates applies to overlap mode only");
-            a.scope("candidates", o.unclustered, o.clustered);
+            o.candidates = a.scopes("candidates");
             o.B = a.number("B");
             o.stat = a.get("stat", "median");
             if (a.has("seed")) o.seed = a.integer("seed");

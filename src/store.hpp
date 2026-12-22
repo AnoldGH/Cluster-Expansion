@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "graph.hpp"
+#include "scope.hpp"
 #include "types.hpp"
 
 // One entry per (candidate node x, cluster C) with x outside C and adjacent to C.
@@ -20,13 +21,13 @@ struct PairStats {
 };
 
 std::string nodes_path(const std::string& dir);
-std::string pairs_path(const std::string& dir, bool clustered);
+std::string pairs_path(const std::string& dir, Scope scope);
 bool file_exists(const std::string& path);
 
-void save_nodes(const std::string& dir, const NodeTable& t);
+void save_nodes(const std::string& dir, const NodeTable& nodes);
 NodeTable load_nodes(const std::string& dir);
 // Reads only the header; returns false if the file does not exist.
 bool peek_hashes(const std::string& path, u64& graph_hash, u64& clustering_hash);
 
-void save_pairs(const std::string& dir, bool clustered, const NodeTable& t, const PairStats& s);
-PairStats load_pairs(const std::string& dir, bool clustered, const NodeTable& t);
+void save_pairs(const std::string& dir, Scope scope, const NodeTable& nodes, const PairStats& s);
+PairStats load_pairs(const std::string& dir, Scope scope, const NodeTable& nodes);

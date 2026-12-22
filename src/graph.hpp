@@ -25,5 +25,5 @@ struct Graph {
     std::vector<u32> adj;  // simple, undirected, sorted
 };
 
-void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, NodeTable& t,
-           Graph& g);
+void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, NodeTable& nodes,
+           Graph& graph);

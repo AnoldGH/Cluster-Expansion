@@ -4,7 +4,7 @@
 
 #include "types.hpp"
 
-struct LocalGraph {
+struct Subgraph {
     std::vector<u64> off;
     std::vector<u32> adj;
     u32 n() const { return u32(off.size() - 1); }
@@ -12,11 +12,11 @@ struct LocalGraph {
 
 using Hist = std::vector<u32>;  // [unreachable, count at 1, count at 2, ...]
 
-// sources[k] = [begin, end) of the k-th attachment set, in local node indices.
-struct Range {
+// Members of C adjacent to a candidate, as local indices.
+struct AttachmentSet {
     const u32 *begin, *end;
 };
 
-constexpr u32 BATCH = 512;
+constexpr u32 BATCH_SIZE = 512;
 
-void bfs_any(const LocalGraph& g, const Range* s, u32 count, Hist* out);
+void batched_bfs(const Subgraph& g, const AttachmentSet* s, u32 count, Hist* out);

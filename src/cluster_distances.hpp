@@ -4,17 +4,21 @@
 
 #include "bfs.hpp"
 #include "graph.hpp"
+#include "scope.hpp"
 #include "types.hpp"
 
-struct Context {
-    const Graph& g;
+struct ClusterIndex {
+    const Graph& graph;
     std::vector<u32> cluster;     // cluster of each node, singletons excluded
     std::vector<u64> member_off;  // members of cluster c: members[member_off[c] ..)
     std::vector<u32> members;
     std::vector<u32> local;       // position of a node within its cluster
-    bool want_unclustered, want_clustered;
+    ScopeSet scopes;
 
-    bool wanted(u32 x) const { return cluster[x] == NONE ? want_unclustered : want_clustered; }
+    Scope scope(u32 x) const {
+        return cluster[x] == NONE ? Scope::Unclustered : Scope::Clustered;
+    }
+    bool wanted(u32 x) const { return scopes.has(scope(x)); }
 };
 
 struct ClusterResult {
@@ -23,4 +27,4 @@ struct ClusterResult {
     std::vector<Hist> hists;
 };
 
-ClusterResult process(const Context& cx, u32 c, int threads);
+ClusterResult compute_cluster_distances(const ClusterIndex& index, u32 c, int threads);

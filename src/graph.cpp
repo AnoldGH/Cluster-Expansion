@@ -68,26 +68,27 @@ IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& m
 
 }  // namespace
 
-void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, NodeTable& t,
-           Graph& g) {
-    const IdMap map = collect_ids(edges, membership, t.node_id);
-    const size_t n = t.node_id.size();
+void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, NodeTable& nodes,
+           Graph& graph) {
+    const IdMap map = collect_ids(edges, membership, nodes.node_id);
+    const size_t n = nodes.node_id.size();
 
-    for (auto& m : membership) t.cluster_id.push_back(m.b);
-    std::sort(t.cluster_id.begin(), t.cluster_id.end());
-    t.cluster_id.erase(std::unique(t.cluster_id.begin(), t.cluster_id.end()), t.cluster_id.end());
-    t.raw_cluster.assign(n, NONE);
-    t.cluster_size.assign(t.cluster_id.size(), 0);
+    for (auto& m : membership) nodes.cluster_id.push_back(m.b);
+    std::sort(nodes.cluster_id.begin(), nodes.cluster_id.end());
+    nodes.cluster_id.erase(std::unique(nodes.cluster_id.begin(), nodes.cluster_id.end()),
+                           nodes.cluster_id.end());
+    nodes.raw_cluster.assign(n, NONE);
+    nodes.cluster_size.assign(nodes.cluster_id.size(), 0);
     for (auto& m : membership) {
         u32 v = map(m.a);
-        u32 c = u32(std::lower_bound(t.cluster_id.begin(), t.cluster_id.end(), m.b) -
-                    t.cluster_id.begin());
-        if (t.raw_cluster[v] == c) continue;  // repeated row
-        if (t.raw_cluster[v] != NONE)
+        u32 c = u32(std::lower_bound(nodes.cluster_id.begin(), nodes.cluster_id.end(), m.b) -
+                    nodes.cluster_id.begin());
+        if (nodes.raw_cluster[v] == c) continue;  // repeated row
+        if (nodes.raw_cluster[v] != NONE)
             throw Error("input clustering is not disjoint: node " + std::to_string(m.a) +
                         " is in more than one cluster");
-        t.raw_cluster[v] = c;
-        t.cluster_size[c]++;
+        nodes.raw_cluster[v] = c;
+        nodes.cluster_size[c]++;
     }
 
     // Compressed adjacency with both directions of every edge, then sort and deduplicate.
@@ -114,22 +115,22 @@ void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, N
     }
     std::vector<IdPair>().swap(edges);
 
-    g.off.assign(n + 1, 0);
+    graph.off.assign(n + 1, 0);
 #pragma omp parallel for schedule(dynamic, 1024)
     for (size_t v = 0; v < n; v++) {
         auto b = adj.begin() + off[v], e = adj.begin() + off[v + 1];
         std::sort(b, e);
-        g.off[v + 1] = std::unique(b, e) - b;
+        graph.off[v + 1] = std::unique(b, e) - b;
     }
-    for (size_t v = 0; v < n; v++) g.off[v + 1] += g.off[v];
-    if (g.off[n] == off[n]) {
-        g.adj.swap(adj);
+    for (size_t v = 0; v < n; v++) graph.off[v + 1] += graph.off[v];
+    if (graph.off[n] == off[n]) {
+        graph.adj.swap(adj);
         return;
     }
     // Compact in place: destinations never pass their sources.
     for (size_t v = 0; v < n; v++)
-        std::copy(adj.begin() + off[v], adj.begin() + off[v] + (g.off[v + 1] - g.off[v]),
-                  adj.begin() + g.off[v]);
-    adj.resize(g.off[n]);
-    g.adj.swap(adj);
+        std::copy(adj.begin() + off[v], adj.begin() + off[v] + (graph.off[v + 1] - graph.off[v]),
+                  adj.begin() + graph.off[v]);
+    adj.resize(graph.off[n]);
+    graph.adj.swap(adj);
 }
