@@ -1,11 +1,19 @@
 CXX ?= g++
-# x86-64-v3 = AVX2; override ARCH for older machines.
+# x86-64-v3 = AVX2; override ARCH for older machines (run `make clean` first).
 ARCH ?= x86-64-v3
 CXXFLAGS ?= -O3 -march=$(ARCH)
 FLAGS = -std=c++17 -fopenmp -Wall -Wextra
 
-cluster_augment: $(wildcard src/*.cpp) src/common.hpp Makefile
-	$(CXX) $(CXXFLAGS) $(FLAGS) -o $@ $(filter %.cpp,$^)
+OBJECTS = $(patsubst src/%.cpp,build/%.o,$(wildcard src/*.cpp))
+
+cluster_augment: $(OBJECTS)
+	$(CXX) $(CXXFLAGS) $(FLAGS) -o $@ $^
+
+build/%.o: src/%.cpp Makefile
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $(FLAGS) -MMD -MP -c -o $@ $<
+
+-include $(OBJECTS:.o=.d)
 
 # Test methods are independent; run them side by side.
 TESTS = definition_0 definition_1 definition_2 definition_3 \
@@ -14,6 +22,6 @@ test: cluster_augment
 	@printf '%s\n' $(TESTS) | xargs -P 7 -I{} python3 tests/test_cluster_augment.py Tests.test_{}
 
 clean:
-	rm -f cluster_augment
+	rm -rf cluster_augment build
 
 .PHONY: test clean

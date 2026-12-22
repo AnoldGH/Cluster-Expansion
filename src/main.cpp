@@ -2,8 +2,11 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <string>
 
-#include "common.hpp"
+#include "assign.hpp"
+#include "dist.hpp"
+#include "types.hpp"
 
 static const char* USAGE =
     R"(Augment a disjoint clustering using distances inside each cluster.
