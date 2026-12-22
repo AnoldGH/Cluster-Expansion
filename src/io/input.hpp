@@ -6,11 +6,6 @@
 #include "common/types.hpp"
 #include "cluster_augment/augment.hpp"
 
-// One row of an input file, with original ids:
-//   edge list   a = source node, b = target node
-//   clustering  a = node, b = cluster
-using IdPair = augment::Row;
-
 // Reads the first two columns of a text file, which must be integers.
 //
 // Columns are separated by commas, tabs, spaces or semicolons; further columns are ignored.
@@ -25,4 +20,4 @@ using IdPair = augment::Row;
 //   hash           a fingerprint of the file's contents: it changes if the file changes
 //
 // Throws if the file cannot be read or a line is malformed.
-std::vector<IdPair> read_pairs(const std::string& path, bool is_clustering, u64& hash);
+std::vector<augment::Row> read_pairs(const std::string& path, bool is_clustering, u64& hash);

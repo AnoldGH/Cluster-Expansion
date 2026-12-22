@@ -109,8 +109,8 @@ struct BfsState {
 //
 // Reads state.seen and state.current; fills state.next and state.touched.
 template <int W>
-void pull_step(const Subgraph& cluster, BfsState<W>& state) {
-    const u32 n = cluster.n();
+void pull_step(const Graph& cluster, BfsState<W>& state) {
+    const u32 n = cluster.num_nodes();
     for (u32 v = 0; v < n; v++) {
         Bits<W> missing;  // candidates that have not reached v
         for (int i = 0; i < W; i++) missing.w[i] = state.all.w[i] & ~state.seen[v].w[i];
@@ -142,7 +142,7 @@ void pull_step(const Subgraph& cluster, BfsState<W>& state) {
 //
 // Produces the same state.next as pull_step, and the same state.touched in another order.
 template <int W>
-void push_step(const Subgraph& cluster, BfsState<W>& state) {
+void push_step(const Graph& cluster, BfsState<W>& state) {
     for (u32 u : state.frontier) {
         const Bits<W> from = state.current[u];
         for (u64 e = cluster.off[u]; e < cluster.off[u + 1]; e++) {
@@ -163,8 +163,8 @@ void push_step(const Subgraph& cluster, BfsState<W>& state) {
 // Does the work of batched_bfs (see bfs.hpp for the inputs and the output) for up to
 // 64 * W attachment sets.
 template <int W>
-void bfs_batch(const Subgraph& cluster, const AttachmentSet* sets, u32 num_sets, Hist* hists) {
-    const u32 n = cluster.n();
+void bfs_batch(const Graph& cluster, const AttachmentSet* sets, u32 num_sets, Hist* hists) {
+    const u32 n = cluster.num_nodes();
     BfsState<W> state(n);
     // Number of (member, candidate) pairs whose distance is still unknown.
     u64 remaining = u64(n) * num_sets;
@@ -229,7 +229,7 @@ void bfs_batch(const Subgraph& cluster, const AttachmentSet* sets, u32 num_sets,
 }  // namespace
 
 // Picks the number of 64-bit words per member: small batches do not need all 512 bits.
-void batched_bfs(const Subgraph& cluster, const AttachmentSet* sets, u32 num_sets, Hist* hists) {
+void batched_bfs(const Graph& cluster, const AttachmentSet* sets, u32 num_sets, Hist* hists) {
     if (num_sets <= 64)
         bfs_batch<1>(cluster, sets, num_sets, hists);
     else if (num_sets <= 256)

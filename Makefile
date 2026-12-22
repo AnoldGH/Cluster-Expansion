@@ -34,7 +34,7 @@ build/%.o: src/%.cpp Makefile
 # Test methods are independent; run them side by side.
 TESTS = definition_0 definition_1 definition_2 definition_3 \
         large_cluster_many_batches ties_are_random_and_reproducible reuse_and_errors cli_and_ids empty_and_recovery
-test: cluster_augment test-api
+test: cluster_augment test-api test-unit
 	@printf '%s\n' $(TESTS) | xargs -P 7 -I{} python3 tests/integration/test_cluster_augment.py Tests.test_{}
 
 clean:
@@ -66,3 +66,14 @@ test-hdf5: test-api
 
 hdf5-libs:
 	@echo $(HDF5_LIBS)
+
+UNIT_TESTS = $(patsubst tests/unit/%.cpp,build/unit/%,$(wildcard tests/unit/*.cpp))
+.PHONY: test-unit
+test-unit: $(UNIT_TESTS)
+	@set -e; for test in $^; do echo "Running $$test"; OMP_NUM_THREADS=2 ./$$test; done
+
+build/unit/%: tests/unit/%.cpp build/libaugment.a
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) $(FLAGS) -UNDEBUG -Iinclude -Isrc -MMD -MP -o $@ $< build/libaugment.a
+
+-include $(UNIT_TESTS:%=%.d)

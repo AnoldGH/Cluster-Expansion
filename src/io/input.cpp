@@ -34,7 +34,7 @@ bool parse_int(const char*& pos, const char* end, i64& out) {
 //    1  if there were two integers
 //    0  if the line should be skipped (blank or a comment)
 //   -1  if the line is malformed
-int parse_line(const char* pos, const char* end, IdPair& out) {
+int parse_line(const char* pos, const char* end, augment::Row& out) {
     while (end > pos && (end[-1] == '\r' || end[-1] == ' ')) end--;
     while (pos < end && *pos == ' ') pos++;
     if (pos == end || *pos == '#') return 0;
@@ -52,7 +52,7 @@ const char* line_end(const char* pos, const char* end) {
 
 }  // namespace
 
-std::vector<IdPair> read_pairs(const std::string& path, bool is_clustering, u64& hash) {
+std::vector<augment::Row> read_pairs(const std::string& path, bool is_clustering, u64& hash) {
     if (!std::filesystem::is_regular_file(path)) throw Error("not a regular file: " + path);
     // mmap requires a nonzero length. Empty edge lists and clusterings are valid.
     if (std::filesystem::file_size(path) == 0) {
@@ -69,7 +69,7 @@ std::vector<IdPair> read_pairs(const std::string& path, bool is_clustering, u64&
     // Step 1: if the first line is not numeric, it is the header; continue after it.
     if (begin < end) {
         const char* eol = line_end(begin, end);
-        IdPair unused;
+        augment::Row unused;
         if (parse_line(begin, eol, unused) < 0) {
             std::string header(begin, eol);
             if (!std::isalpha((unsigned char)header[0]) && header[0] != '"')
@@ -100,13 +100,13 @@ std::vector<IdPair> read_pairs(const std::string& path, bool is_clustering, u64&
 
     // Step 3: parse the chunks in parallel. Exceptions cannot leave a parallel loop, so a
     // malformed line is remembered and reported afterwards.
-    std::vector<std::vector<IdPair>> chunk_rows(num_chunks);
+    std::vector<std::vector<augment::Row>> chunk_rows(num_chunks);
     std::string bad_line;
 #pragma omp parallel for schedule(dynamic)
     for (int i = 0; i < num_chunks; i++) {
         for (const char* pos = cut[i]; pos < cut[i + 1];) {
             const char* eol = line_end(pos, cut[i + 1]);
-            IdPair row;
+            augment::Row row;
             int status = parse_line(pos, eol, row);
             if (status > 0) chunk_rows[i].push_back(row);
             if (status < 0) {
@@ -123,11 +123,11 @@ std::vector<IdPair> read_pairs(const std::string& path, bool is_clustering, u64&
     // Step 4: join the rows of all chunks. Those of chunk i start at rows[start[i]].
     std::vector<size_t> start(num_chunks + 1, 0);
     for (int i = 0; i < num_chunks; i++) start[i + 1] = start[i] + chunk_rows[i].size();
-    std::vector<IdPair> rows(start[num_chunks]);
+    std::vector<augment::Row> rows(start[num_chunks]);
 #pragma omp parallel for schedule(dynamic)
     for (int i = 0; i < num_chunks; i++) {
         std::copy(chunk_rows[i].begin(), chunk_rows[i].end(), rows.begin() + start[i]);
-        std::vector<IdPair>().swap(chunk_rows[i]);  // releases the memory
+        std::vector<augment::Row>().swap(chunk_rows[i]);  // releases the memory
     }
     return rows;
 }

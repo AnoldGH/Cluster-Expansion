@@ -34,7 +34,7 @@ struct IdMap {
 //   ids           the distinct node ids in increasing order; ids[v] belongs to node v
 //   return value  the conversion in the other direction. It refers to `ids`, which must
 //                 therefore stay where it is.
-IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& membership,
+IdMap collect_ids(const std::vector<augment::Row>& edges, const std::vector<augment::Row>& membership,
                   std::vector<i64>& ids) {
     IdMap map;
     map.ids = &ids;
@@ -93,7 +93,7 @@ IdMap collect_ids(const std::vector<IdPair>& edges, const std::vector<IdPair>& m
 //   membership  (node, cluster) rows with original ids
 //   map         converts node ids
 // Output: the cluster fields of `nodes`. Its node_id field must already be filled in.
-void build_clustering(const std::vector<IdPair>& membership, const IdMap& map, NodeTable& nodes) {
+void build_clustering(const std::vector<augment::Row>& membership, const IdMap& map, NodeTable& nodes) {
     for (auto& m : membership) nodes.cluster_id.push_back(m.b);
     std::sort(nodes.cluster_id.begin(), nodes.cluster_id.end());
     nodes.cluster_id.erase(std::unique(nodes.cluster_id.begin(), nodes.cluster_id.end()),
@@ -120,7 +120,7 @@ void build_clustering(const std::vector<IdPair>& membership, const IdMap& map, N
 //   map    converts node ids
 //   n      number of nodes
 // Output: graph
-void build_adjacency(std::vector<IdPair>&& edges, const IdMap& map, size_t n, Graph& graph) {
+void build_adjacency(std::vector<augment::Row>&& edges, const IdMap& map, size_t n, Graph& graph) {
     // Step 1: count the neighbours of each node v in off[v + 1], then add up the counts so
     // that off[v] is where the list of v starts. Several threads may count for the same node,
     // so the additions are atomic. Also converts the ids of all edges.
@@ -147,7 +147,7 @@ void build_adjacency(std::vector<IdPair>&& edges, const IdMap& map, size_t n, Gr
             adj[__atomic_fetch_add(&next_free[b], u64(1), __ATOMIC_RELAXED)] = a;
         }
     }
-    std::vector<IdPair>().swap(edges);  // releases the memory
+    std::vector<augment::Row>().swap(edges);  // releases the memory
 
     // Step 3: sort each list and move duplicates out of the way. graph.off first holds the
     // number of neighbours that remain, then the new starting positions.
@@ -175,7 +175,7 @@ void build_adjacency(std::vector<IdPair>&& edges, const IdMap& map, size_t n, Gr
 
 }  // namespace
 
-void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, NodeTable& nodes,
+void build(std::vector<augment::Row>&& edges, const std::vector<augment::Row>& membership, NodeTable& nodes,
            Graph& graph) {
     const IdMap map = collect_ids(edges, membership, nodes.node_id);
     build_clustering(membership, map, nodes);

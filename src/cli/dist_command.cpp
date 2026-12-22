@@ -12,6 +12,7 @@
 
 #include "distance/distance.hpp"
 #include "io/cache.hpp"
+#include "io/input.hpp"
 
 namespace {
 
@@ -32,7 +33,7 @@ void write_meta(const DistOptions& o, const NodeTable& nodes, const Graph& graph
         {"edgelist_hash", hex_hash(nodes.graph_hash)},
         {"clustering_hash", hex_hash(nodes.clustering_hash)},
         {"nodes", nodes.node_id.size()},
-        {"edges", graph.adj.size() / 2},
+        {"edges", graph.num_edges()},
         {"clusters", nodes.cluster_id.size()},
         {"distance", "unweighted shortest path inside C + {x}"}
     };
@@ -74,9 +75,9 @@ void run_dist(const DistOptions& o) {
     // Step 3: construct internal graph and cluster representations.
     Graph graph;
     build(std::move(edges), membership, nodes, graph);
-    std::vector<IdPair>().swap(membership);  // releases the memory
+    std::vector<augment::Row>().swap(membership);  // releases the memory
     fprintf(stderr, "loaded %zu nodes, %zu edges, %zu clusters in %.1fs\n", nodes.node_id.size(),
-            graph.adj.size() / 2, nodes.cluster_id.size(), now_seconds() - began);
+            graph.num_edges(), nodes.cluster_id.size(), now_seconds() - began);
 
     CacheWriter cache(o.stats_dir);
     cache.write_nodes(nodes, keep);

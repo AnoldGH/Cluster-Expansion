@@ -46,7 +46,7 @@ constexpr double PROGRESS_SECONDS = 10;
 
 // One cluster cut out of the network.
 struct ExtractedCluster {
-    Subgraph subgraph;  // edges between members, in local numbers
+    Graph subgraph;  // edges between members, in local numbers
     // One number per boundary edge, holding both ends: the candidate in the upper 32 bits
     // and the member's local number in the lower 32. Sorting these numbers therefore sorts
     // by candidate first, then by member.
@@ -68,8 +68,7 @@ ExtractedCluster extract_cluster(const ClusterIndex& index, u32 c) {
     out.subgraph.off.assign(num_members + 1, 0);
     for (u32 i = 0; i < num_members; i++) {
         const u32 member = members[i];
-        for (u64 e = graph.off[member]; e < graph.off[member + 1]; e++) {
-            const u32 neighbour = graph.adj[e];
+        for (u32 neighbour : graph.neighbors(member)) {
             if (index.cluster[neighbour] == c)
                 out.subgraph.adj.push_back(index.local[neighbour]);
             else if (index.wanted(neighbour))
@@ -157,7 +156,7 @@ CandidateGroups group_by_attachment(std::vector<u64>&& boundary, int threads) {
 // Returns one histogram per set, in the same order.
 //
 // Example: 1300 sets are searched in three batches of 512, 512 and 276.
-std::vector<Hist> run_batches(const Subgraph& subgraph, const std::vector<AttachmentSet>& sets,
+std::vector<Hist> run_batches(const Graph& subgraph, const std::vector<AttachmentSet>& sets,
                               int threads, bool progress) {
     std::vector<Hist> hists(sets.size());
     const i64 num_batches = i64((sets.size() + BATCH_SIZE - 1) / BATCH_SIZE);  // rounded up
@@ -178,7 +177,7 @@ std::vector<Hist> run_batches(const Subgraph& subgraph, const std::vector<Attach
                 if (now_seconds() - last_report > PROGRESS_SECONDS) {
                     last_report = now_seconds();
                     fprintf(stderr, "  cluster of %u nodes: %ld of %ld batches after %.0fs\n",
-                            subgraph.n(), long(batches_done), long(num_batches),
+                            subgraph.num_nodes(), long(batches_done), long(num_batches),
                             last_report - began);
                 }
             }

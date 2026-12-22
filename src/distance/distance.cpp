@@ -68,8 +68,7 @@ std::vector<double> estimate_costs(const ClusterIndex& index) {
         u64 edges_inside = 0, boundary_edges = 0;
         for (u64 i = index.member_off[c]; i < index.member_off[c + 1]; i++) {
             const u32 member = index.members[i];
-            for (u64 e = graph.off[member]; e < graph.off[member + 1]; e++) {
-                const u32 neighbour = graph.adj[e];
+            for (u32 neighbour : graph.neighbors(member)) {
                 if (index.cluster[neighbour] == c)
                     edges_inside++;
                 else if (index.wanted(neighbour))

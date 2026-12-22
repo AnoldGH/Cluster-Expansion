@@ -6,7 +6,8 @@
 #pragma once
 #include <vector>
 
-#include "io/input.hpp"
+#include "cluster_augment/augment.hpp"
+#include "graph/csr.hpp"
 #include "common/types.hpp"
 
 // Everything known about the nodes and the input clustering, but not the edges.
@@ -25,13 +26,6 @@ struct NodeTable {
     }
 };
 
-// The edges, without duplicates, directions or self-loops.
-// The neighbours of node v are adj[off[v]], ..., adj[off[v+1] - 1], in increasing order.
-struct Graph {
-    std::vector<u64> off;  // one entry per node, plus one
-    std::vector<u32> adj;  // every edge appears twice, once from each end
-};
-
 // Builds the internal network and clustering from the rows of the input files.
 //
 // Inputs:
@@ -43,5 +37,5 @@ struct Graph {
 //
 // Nodes that appear in only one of the files are kept. Throws if a node is in more than one
 // cluster.
-void build(std::vector<IdPair>&& edges, const std::vector<IdPair>& membership, NodeTable& nodes,
+void build(std::vector<augment::Row>&& edges, const std::vector<augment::Row>& membership, NodeTable& nodes,
            Graph& graph);
