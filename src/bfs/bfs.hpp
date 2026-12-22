@@ -1,6 +1,6 @@
 // Batched breadth-first search (BFS) inside one cluster.
 //
-// This is the only speed-critical part of the program. It knows nothing about files,
+// Searches use cluster-local numbers. They require no files,
 // clusterings or original node ids: the n members of the cluster are numbered 0..n-1.
 // The terms used here are defined at the top of cluster_distances.hpp.
 #pragma once
@@ -37,5 +37,5 @@ constexpr u32 BATCH_SIZE = 512;
 // hists[0] = {0, 1, 1, 1}.
 void batched_bfs(const Graph& cluster, const AttachmentSet* sets, u32 num_sets, Hist* hists);
 
-// Bytes of working memory that one batched_bfs call needs for a cluster of n members.
+// Upper bound on the bytes for the three mask arrays for n members.
 double bfs_state_bytes(u64 n);
